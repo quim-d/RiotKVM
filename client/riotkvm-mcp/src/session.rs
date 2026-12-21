@@ -484,8 +484,8 @@ impl Session {
                 }
                 let delay = f(a, "delay").filter(|d| d.is_finite()).unwrap_or(riotkvm_core::input::DEFAULT_DELAY).clamp(0.0, 1.0);
                 let fw = b(a, "fw");
-                // trozos de ~1 s como mucho, para cortar a tiempo con delay alto
-                let chunk = if delay > 0.0 { ((1.0 / delay) as usize).clamp(1, TYPE_CHUNK) } else { TYPE_CHUNK };
+                // trozos de ~0,4 s como mucho, para cortar a tiempo al vencer el plazo o cancelar
+                let chunk = if delay > 0.0 { ((0.4 / delay) as usize).clamp(1, TYPE_CHUNK) } else { TYPE_CHUNK };
                 let mut done = 0;
                 for part in chars.chunks(chunk) {
                     if let Err(e) = self.check_deadline() {
