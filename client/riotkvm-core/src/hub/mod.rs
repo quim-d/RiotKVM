@@ -13,7 +13,7 @@ mod daemon;
 mod net;
 mod server;
 
-pub use client::{connect, connect_or_spawn, running, HubInfo, HubTransport, Who};
+pub use client::{connect, connect_or_spawn, direct, open_shared, running, HubInfo, HubTransport, Who};
 pub use control::{Control, Hist, Holder, Why};
 pub use daemon::{run_daemon, DaemonOpts};
 pub use server::{serve, Host, Server, SessionHost};

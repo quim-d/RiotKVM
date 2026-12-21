@@ -7,8 +7,10 @@
 use base64::Engine;
 use riotkvm_core::error::Error as KErr;
 use riotkvm_core::input::Kvm;
-use riotkvm_core::session::{abs_buttons_env_override, TargetOs};
+use riotkvm_core::session::{saved_target, TargetOs};
+use riotkvm_core::hub::{self, HubTransport, ShotOpts, WaitOpts, Who};
 use riotkvm_core::transport::select::{self, Choice};
+use riotkvm_core::transport::Transport;
 use riotkvm_video::{Latest, Mode, Source};
 use image::{imageops::FilterType, RgbaImage};
 use serde_json::{json, Map, Value};
@@ -27,6 +29,7 @@ pub struct Shot {
 struct Video {
     latest: Arc<Latest>,
     last_use: Arc<Mutex<Instant>>,
+    tap: Arc<riotkvm_video::shot::Tap>,
     desc: String,
 }
 
@@ -42,6 +45,7 @@ pub const MAX_SHOTS: usize = 6;
 pub const SHOTS_BUDGET: usize = 4 * 1024 * 1024;
 /// Ancho máximo de captura (P3): más ancho no aporta al modelo y solo gasta contexto.
 pub const MAX_WIDTH: f64 = 1568.0;
+const NOTE: &str = "imagen adjunta al resultado; riotkvm.mouse.* usa ahora coordenadas de ESTA imagen";
 /// Capturadora apagada tras estos segundos sin capturas (P1).
 const VIDEO_IDLE_DEFAULT: u64 = 20;
 
@@ -92,6 +96,10 @@ pub struct Session {
     layout: String,
     kvm: Option<Kvm>,
     lock: Option<File>,
+    /// La ventana de RiotKVM tiene el dongle y la capturadora: las imágenes se le piden a ella.
+    eyes: Option<HubTransport>,
+    /// Nombre del agente (del `clientInfo` MCP): sale en la petición de permiso y en el historial.
+    pub who: String,
     link: String,
     /// Nombre del dongle conectado (leído de `info` al conectar; `None` si su firmware no lo publica). Solo lectura:
     /// renombrar NO se expone al LLM (la orden `name` tampoco está en `RAW_ALLOWED`).
@@ -123,6 +131,7 @@ fn kerr(e: KErr) -> String {
         KErr::DeviceNotFound(_) => "sin-dongle",
         KErr::Device(_) => "dongle",
         KErr::Transport(_) => "enlace",
+        KErr::Paused(_) => "persona",
     };
     format!("[{kind}] {}", e.message())
 }
@@ -158,31 +167,6 @@ pub fn cut_utf8(s: &str, max: usize) -> &str {
     &s[..i]
 }
 
-/// Sistema del servidor guardado por la GUI (`target.txt`: `os=...`, `clicks=abs|rel`); `RIOTKVM_ABS_BUTTONS` manda.
-fn initial_target() -> (Option<TargetOs>, bool) {
-    if let Some(v) = abs_buttons_env_override() {
-        return (None, v);
-    }
-    let mut os = Some(TargetOs::Windows);
-    let mut via_rel = true;
-    let mut manual = false;
-    if let Some(t) = riotkvm_core::config::load("target.txt") {
-        for l in t.lines() {
-            match l.split_once('=') {
-                Some(("os", v)) if v.trim() == "manual" => manual = true,
-                Some(("os", v)) => os = TargetOs::parse(v).or(os),
-                Some(("clicks", v)) => via_rel = v.trim() != "abs",
-                _ => {}
-            }
-        }
-    }
-    if manual {
-        (None, via_rel)
-    } else {
-        (os, os.map(|o| o.abs_buttons_via_rel()).unwrap_or(true))
-    }
-}
-
 impl Default for Session {
     fn default() -> Self {
         Self::new()
@@ -192,13 +176,15 @@ impl Default for Session {
 impl Session {
     pub fn new() -> Session {
         let layout = riotkvm_core::config::effective_layout(riotkvm_core::config::env("LAYOUT").as_deref());
-        let (target, abs_via_rel) = initial_target();
+        let (target, abs_via_rel) = saved_target();
         Session {
             port: riotkvm_core::config::env("PORT").filter(|p| !p.is_empty()),
             ble_timeout: riotkvm_core::config::env("BLE_TIMEOUT").and_then(|v| v.parse().ok()).unwrap_or(8.0),
             layout,
             kvm: None,
             lock: None,
+            eyes: None,
+            who: "agente MCP".into(),
             link: "desconectado".into(),
             name: None,
             video: None,
@@ -278,12 +264,21 @@ impl Session {
 
     fn kvm(&mut self) -> Result<&mut Kvm, String> {
         if self.kvm.is_none() {
-            if self.uses_lock() && self.lock.is_none() {
-                self.lock = Some(acquire_lock(&lock_path())?);
-            }
             let choice = Choice::parse(self.port.as_deref(), false);
-            let opened = select::open(&choice, Duration::from_secs_f64(self.ble_timeout.clamp(1.0, 60.0))).map_err(kerr).and_then(|t| {
+            let timeout = Duration::from_secs_f64(self.ble_timeout.clamp(1.0, 60.0));
+            let shared = hub::open_shared(&choice, &Who::new(&self.who), timeout).map_err(kerr)?;
+            let transport: riotkvm_core::Result<Box<dyn Transport>> = match shared {
+                Some(t) => Ok(Box::new(t)),
+                None => {
+                    if self.uses_lock() && self.lock.is_none() {
+                        self.lock = Some(acquire_lock(&lock_path())?);
+                    }
+                    select::open(&choice, timeout)
+                }
+            };
+            let opened = transport.map_err(kerr).and_then(|t| {
                 let link = match t.name() {
+                    n if n.contains(" vía ") => n.to_string(),
                     "ble" => "BLE".to_string(),
                     n if n.to_lowercase().contains("ble") => format!("BLE ({n})"),
                     n => format!("serie ({n})"),
@@ -330,6 +325,7 @@ impl Session {
             let _ = k.t.close();
         }
         self.lock = None;
+        self.eyes = None;
         self.link = "desconectado".into();
         self.name = None;
     }
@@ -367,6 +363,10 @@ impl Session {
 
     fn move_px(&mut self, x: f64, y: f64) -> Result<(), String> {
         let (w, h) = self.coord_space()?;
+        // recortar en silencio haría clic en otro sitio
+        if !(0.0..w as f64).contains(&x) || !(0.0..h as f64).contains(&y) {
+            return Err(format!("[uso] ({x}, {y}) está fuera de la última captura, de {w}x{h}"));
+        }
         self.with_kvm(|k| k.move_px(x, y, w, h))?;
         self.abs_known = true;
         Ok(())
@@ -482,7 +482,7 @@ impl Session {
                 if chars.len() > MAX_TYPE_CHARS {
                     return Err(format!("type: {} caracteres; el máximo por llamada es {MAX_TYPE_CHARS}: divide el texto", chars.len()));
                 }
-                let delay = f(a, "delay").filter(|d| d.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0);
+                let delay = f(a, "delay").filter(|d| d.is_finite()).unwrap_or(riotkvm_core::input::DEFAULT_DELAY).clamp(0.0, 1.0);
                 let fw = b(a, "fw");
                 // trozos de ~1 s como mucho, para cortar a tiempo con delay alto
                 let chunk = if delay > 0.0 { ((1.0 / delay) as usize).clamp(1, TYPE_CHUNK) } else { TYPE_CHUNK };
@@ -606,6 +606,33 @@ impl Session {
                     .collect(),
             )),
             "screenshot" => self.screenshot(a),
+            "waitScreen" => {
+                let o = WaitOpts {
+                    change: match s(a, "until") {
+                        Some("change") => true,
+                        Some("stable") | None => false,
+                        Some(o) => return Err(format!("[uso] waitFor: \"change\" o \"stable\", no {o:?}")),
+                    },
+                    timeout: secs(f(a, "timeout").unwrap_or(30.0), 600.0).min(self.left()).as_secs_f64(),
+                    quiet: secs(f(a, "quiet").unwrap_or(1.0), 60.0).as_secs_f64(),
+                };
+                if self.find_window()? {
+                    return Ok(json!(self.eyes.as_mut().unwrap().wait_screen(&o).map_err(kerr)?));
+                }
+                if self.video.as_ref().map(|v| v.latest.stopped()).unwrap_or(true) {
+                    self.video = None;
+                    self.start_video()?;
+                }
+                let v = self.video.as_ref().ok_or("sin vídeo")?;
+                let last_use = v.last_use.clone();
+                let cancel = self.cancel.clone();
+                let done = riotkvm_video::shot::wait(&v.tap, &o, &|| {
+                    *last_use.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+                    cancel.load(Ordering::Relaxed)
+                });
+                self.check_deadline()?;
+                Ok(json!(done.map_err(kerr)?))
+            }
             "stopVideo" => {
                 if let Some(v) = self.video.take() {
                     v.latest.stop();
@@ -659,6 +686,8 @@ impl Session {
             }
         }
         let latest = Latest::new();
+        let tap = riotkvm_video::shot::Tap::new();
+        latest.set_tap(tap.clone());
         let _ = riotkvm_video::start(&src, &mode, latest.clone());
         let last_use = Arc::new(Mutex::new(Instant::now()));
         // apaga la capturadora si nadie pide capturas (CPU y cámara libres)
@@ -675,13 +704,73 @@ impl Session {
                 }
             });
         }
-        self.video = Some(Video { latest, last_use, desc: format!("{desc}, {}x{}@{}", mode.w, mode.h, mode.fps) });
+        self.video = Some(Video { latest, last_use, tap, desc: format!("{desc}, {}x{}@{}", mode.w, mode.h, mode.fps) });
+        Ok(())
+    }
+
+    /// ¿Está abierta la ventana de RiotKVM? Entonces ella tiene la capturadora (y puede negar las imágenes en modo privado).
+    fn find_window(&mut self) -> Result<bool, String> {
+        if !self.uses_lock() || hub::direct() {
+            return Ok(false);
+        }
+        if let Some(e) = self.eyes.as_mut() {
+            if e.state().is_ok() {
+                return Ok(true);
+            }
+            self.eyes = None;
+        }
+        self.eyes = hub::connect(None, &Who::new(&self.who)).map_err(kerr)?.filter(|t| t.info.host == "gui");
+        if self.eyes.is_some() {
+            if let Some(v) = self.video.take() {
+                v.latest.stop();
+            }
+        }
+        Ok(self.eyes.is_some())
+    }
+
+    fn window_shot(&mut self, a: &Value) -> Result<Value, String> {
+        let num = |k: &str, d: f64| f(a, k).filter(|v| v.is_finite()).unwrap_or(d);
+        let o = ShotOpts {
+            max_width: num("maxWidth", 1280.0).clamp(160.0, MAX_WIDTH) as u32,
+            png: s(a, "format") == Some("png"),
+            quality: num("quality", 75.0).clamp(30.0, 95.0) as u8,
+            settle_ms: num("settleMs", 250.0).clamp(0.0, 5000.0) as u64,
+        };
+        let shot = self.eyes.as_mut().ok_or("sin ventana")?.shot(&o).map_err(kerr)?;
+        self.check_deadline()?;
+        let data_b64 = base64::engine::general_purpose::STANDARD.encode(&shot.data);
+        self.attach(if o.png { "image/png" } else { "image/jpeg" }, data_b64)?;
+        self.view = Some(shot.size);
+        self.frame = Some(shot.source);
+        Ok(json!({
+            "width": shot.size.0, "height": shot.size.1,
+            "sourceWidth": shot.source.0, "sourceHeight": shot.source.1,
+            "bytes": shot.data.len(), "source": "la ventana de RiotKVM", "seq": shot.seq, "ageMs": shot.age_ms,
+            "image": self.shots.len(),
+            "note": NOTE
+        }))
+    }
+
+    /// Adjunta una imagen al resultado, dentro del presupuesto.
+    fn attach(&mut self, mime: &'static str, data_b64: String) -> Result<(), String> {
+        if self.shots_bytes + data_b64.len() > SHOTS_BUDGET {
+            return Err(format!(
+                "las capturas de esta llamada superarían {} MB: pide maxWidth menor, JPEG o menos capturas (llevas {})",
+                SHOTS_BUDGET / (1024 * 1024),
+                self.shots.len()
+            ));
+        }
+        self.shots_bytes += data_b64.len();
+        self.shots.push(Shot { mime, data_b64 });
         Ok(())
     }
 
     fn screenshot(&mut self, a: &Value) -> Result<Value, String> {
         if self.shots.len() >= MAX_SHOTS {
             return Err(format!("máximo {MAX_SHOTS} capturas por execute (contexto del modelo): divide el trabajo en varias llamadas"));
+        }
+        if self.find_window()? {
+            return self.window_shot(a);
         }
         if self.video.as_ref().map(|v| v.latest.stopped()).unwrap_or(true) {
             self.video = None;
@@ -728,23 +817,15 @@ impl Session {
         };
         let bytes = buf.into_inner();
         let data_b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        if self.shots_bytes + data_b64.len() > SHOTS_BUDGET {
-            return Err(format!(
-                "las capturas de esta llamada superarían {} MB: pide maxWidth menor, JPEG o menos capturas (llevas {})",
-                SHOTS_BUDGET / (1024 * 1024),
-                self.shots.len()
-            ));
-        }
-        self.shots_bytes += data_b64.len();
-        self.shots.push(Shot { mime, data_b64 });
+        self.attach(mime, data_b64)?;
         self.view = Some((vw, vh));
         self.frame = Some((frame.w, frame.h));
         Ok(json!({
             "width": vw, "height": vh,
             "sourceWidth": frame.w, "sourceHeight": frame.h,
-            "bytes": bytes.len(), "source": desc, "seq": frame.seq,
+            "bytes": bytes.len(), "source": desc, "seq": frame.seq, "ageMs": frame.arrived.elapsed().as_millis() as u64,
             "image": self.shots.len(),
-            "note": "imagen adjunta al resultado; riotkvm.mouse.* usa ahora coordenadas de ESTA imagen"
+            "note": NOTE
         }))
     }
 }

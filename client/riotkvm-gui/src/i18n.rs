@@ -358,6 +358,32 @@ static TEXTS: &[(&str, [&str; 3])] = &[
         "Ventoy {0} escrito y verificado en {1} (exFAT «Ventoy» de {2}). Copia tus ISOs: instaladores en la raíz, herramientas en /Tools.",
         "Ventoy {0} written and verified on {1} ({2} exFAT \"Ventoy\"). Copy your ISOs: installers at the root, tools in /Tools.",
     ]),
+    ("sh.menu", ["Agent", "Agente", "Agent"]),
+    ("sh.turn_agent", ["Mana l'agent: {0}", "Manda el agente: {0}", "Agent in control: {0}"]),
+    ("sh.turn_you", ["Tens el control: l'agent està en pausa", "Tienes el control: el agente está en pausa", "You are in control: the agent is paused"]),
+    ("sh.turn_stopped", ["AGENT ATURAT: no pot fer res fins que li tornis el control", "AGENTE PARADO: no puede hacer nada hasta que le devuelvas el control", "AGENT STOPPED: it can't do anything until you give control back"]),
+    ("sh.stop", ["Atura l'agent", "Parar agente", "Stop agent"]),
+    ("sh.stop_tip", ["Deixa anar totes les tecles i descarta el que tingui pendent ({0}). També pots teclejar o moure el ratolí sobre el vídeo.", "Suelta todas las teclas y descarta lo que tenga pendiente ({0}). También puedes teclear o mover el ratón sobre el vídeo.", "Releases every key and drops whatever is pending ({0}). Typing or moving the mouse over the video works too."]),
+    ("sh.take", ["Pren el control", "Tomar control", "Take control"]),
+    ("sh.give", ["Torna el control", "Devolver control", "Give control back"]),
+    ("sh.give_tip", ["L'agent podrà tornar a teclejar i veure la pantalla.", "El agente podrá volver a teclear y ver la pantalla.", "The agent will be able to type and see the screen again."]),
+    ("sh.private", ["Mode privat (contrasenyes)", "Modo privado (contraseñas)", "Private mode (passwords)"]),
+    ("sh.private_tip", ["Mentre dura, l'agent no rep imatges, no pot actuar i no s'apunta res a l'historial.", "Mientras dura, el agente no recibe imágenes, no puede actuar y no se apunta nada en el historial.", "While it is on, the agent gets no images, can't act and nothing is written to the history."]),
+    ("sh.private_on", ["MODE PRIVAT", "MODO PRIVADO", "PRIVATE MODE"]),
+    ("sh.history", ["Historial de l'agent", "Historial del agente", "Agent history"]),
+    ("sh.empty", ["Encara no ha fet res.", "Aún no ha hecho nada.", "Nothing done yet."]),
+    ("sh.you", ["tu", "tú", "you"]),
+    ("sh.ago", ["fa {0}", "hace {0}", "{0} ago"]),
+    ("sh.forget", ["Oblida els permisos", "Olvidar permisos", "Forget permissions"]),
+    ("sh.forget_tip", ["Tots els agents hauran de tornar a demanar permís.", "Todos los agentes tendrán que volver a pedir permiso.", "Every agent will have to ask for permission again."]),
+    ("sh.ask_title", ["Permís per a un agent", "Permiso para un agente", "Agent permission"]),
+    ("sh.ask", ["«{0}» vol controlar el servidor.", "«{0}» quiere controlar el servidor.", "\"{0}\" wants to control the server."]),
+    ("sh.ask_what", ["Podrà teclejar, moure el ratolí i veure la pantalla. El podràs aturar en qualsevol moment.", "Podrá teclear, mover el ratón y ver la pantalla. Podrás pararlo en cualquier momento.", "It will be able to type, move the mouse and see the screen. You can stop it at any time."]),
+    ("sh.allow", ["Permet ara", "Permitir ahora", "Allow now"]),
+    ("sh.always", ["Permet sempre", "Permitir siempre", "Always allow"]),
+    ("sh.deny", ["Denega", "Denegar", "Deny"]),
+    ("sh.other", ["Els agents no poden fer servir aquesta finestra: un altre procés ja comparteix el dongle.", "Los agentes no pueden usar esta ventana: otro proceso ya comparte el dongle.", "Agents can't use this window: another process is already sharing the dongle."]),
+    ("sh.err", ["Els agents no poden fer servir aquesta finestra: {0}", "Los agentes no pueden usar esta ventana: {0}", "Agents can't use this window: {0}"]),
 ];
 
 #[cfg(test)]
@@ -395,7 +421,7 @@ mod tests {
     /// Toda clave usada con `t("...")` o `tf!("...")` en el código de la GUI existe en la tabla.
     #[test]
     fn every_used_key_exists() {
-        let sources = [include_str!("app.rs"), include_str!("settings.rs"), include_str!("tools.rs"), include_str!("clip.rs"), include_str!("hook.rs"), include_str!("main.rs")];
+        let sources = [include_str!("app.rs"), include_str!("settings.rs"), include_str!("tools.rs"), include_str!("clip.rs"), include_str!("hook.rs"), include_str!("main.rs"), include_str!("share.rs")];
         let mut n = 0;
         for src in sources {
             for pat in ["t(\"", "tf!(\""] {

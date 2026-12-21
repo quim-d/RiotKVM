@@ -13,6 +13,7 @@ mod dlog;
 mod hook;
 mod i18n;
 mod settings;
+mod share;
 mod theme;
 mod tools;
 
@@ -166,6 +167,11 @@ fn main() -> eframe::Result {
     let port = a.port.clone();
     let echo = a.echo.clone();
     let choice = Choice::parse(Some(port.as_str()), false);
+    // un dongle simulado no se comparte (salvo en pruebas)
+    let share = !matches!(choice, Choice::Mock | Choice::BleMock) || riotkvm_core::config::env("SHARE_MOCK").is_some();
+    if share {
+        share::take_over_from_daemon(); // el dongle solo admite un cliente
+    }
     let transport_desc = match &choice {
         Choice::Auto | Choice::Ble => "BLE".to_string(),
         Choice::BleMock => i18n::t("tr.ble_mock").to_string(),
@@ -217,6 +223,7 @@ fn main() -> eframe::Result {
         shot: a.shot.as_ref().map(|v| (Duration::from_secs_f64(v[0].parse().unwrap_or(2.0)), v[1].clone().into())),
         exit_after: a.exit_after.map(Duration::from_secs_f64),
         start_captured: a.start_captured,
+        share,
     };
     let layout = riotkvm_core::config::effective_layout(a.layout.as_deref());
     let layout = riotkvm_core::layouts::canonical(&layout).unwrap_or("es").to_string();

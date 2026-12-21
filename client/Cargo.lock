@@ -4013,19 +4013,20 @@ dependencies = [
 
 [[package]]
 name = "riotkvm-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "clap_complete",
  "riotkvm-core",
  "riotkvm-flash",
+ "riotkvm-video",
  "serde_json",
  "tempfile",
 ]
 
 [[package]]
 name = "riotkvm-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "btleplug",
  "futures",
@@ -4040,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "riotkvm-flash"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dbus",
  "espflash",
@@ -4062,7 +4063,7 @@ dependencies = [
 
 [[package]]
 name = "riotkvm-gui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "clap",
@@ -4078,7 +4079,7 @@ dependencies = [
 
 [[package]]
 name = "riotkvm-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -4090,7 +4091,7 @@ dependencies = [
 
 [[package]]
 name = "riotkvm-video"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flume",
  "image",

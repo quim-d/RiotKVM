@@ -192,6 +192,30 @@ impl TargetOs {
     }
 }
 
+/// Sistema del servidor guardado por la GUI (`target.txt`: `os=...`, `clicks=abs|rel`) y si los clics absolutos salen por el
+/// ratón relativo. `RIOTKVM_ABS_BUTTONS` manda. `None` = elegido a mano.
+pub fn saved_target() -> (Option<TargetOs>, bool) {
+    if let Some(v) = abs_buttons_env_override() {
+        return (None, v);
+    }
+    let mut os = Some(TargetOs::Windows);
+    let mut via_rel = true;
+    let mut manual = false;
+    for l in crate::config::load("target.txt").unwrap_or_default().lines() {
+        match l.split_once('=') {
+            Some(("os", v)) if v.trim() == "manual" => manual = true,
+            Some(("os", v)) => os = TargetOs::parse(v).or(os),
+            Some(("clicks", v)) => via_rel = v.trim() != "abs",
+            _ => {}
+        }
+    }
+    if manual {
+        (None, via_rel)
+    } else {
+        (os, os.map(|o| o.abs_buttons_via_rel()).unwrap_or(true))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// Progreso de un trabajo largo (pegado, repetición): hechos / total (0 = desconocido).

@@ -1,15 +1,17 @@
 //! CLI de riotkvm. Códigos de salida: 0 ok, 1 error, 2 uso, 3 dongle no encontrado,
-//! 4 el dongle dijo `err`, 5 fallo de E/S/timeout.
+//! 4 el dongle dijo `err`, 5 fallo de E/S/timeout, 6 la persona tiene el control (o ha parado o no ha autorizado al agente).
 //!
 //! `run()` recibe el entorno (stdin/stdout/stderr, fábrica de transporte, listado de puertos)
 //! para poder probar la CLI entera en proceso, sin hardware.
 
 use clap::{Parser, Subcommand};
 use clap_complete::Shell;
-use riotkvm_core::input::{parse_screen, Kvm};
-use riotkvm_core::script::{do_move, run_script, Context};
+use riotkvm_core::hub::{self, ShotOpts, WaitOpts, Who};
+use riotkvm_core::input::{check_secs, parse_screen, Kvm, DEFAULT_DELAY};
+use riotkvm_core::script::{do_move, run_script, validate_script, Context};
+use riotkvm_core::session::saved_target;
 use riotkvm_core::transport::select::Choice;
-use riotkvm_core::transport::{list_ports, PortInfo};
+use riotkvm_core::transport::{list_ports, EchoTransport, PortInfo};
 use riotkvm_core::{Error, MockTransport, Result, Transport};
 use serde_json::{json, Map, Value};
 use std::ffi::OsString;
@@ -51,6 +53,12 @@ fn put(w: &SharedWriter, s: &str) {
     let _ = g.flush();
 }
 
+/// Segundos en la línea de órdenes: finitos y no negativos.
+fn secs(s: &str) -> std::result::Result<f64, String> {
+    let v: f64 = s.parse().map_err(|_| format!("{s:?} no es un número"))?;
+    check_secs(v, "tiempo").map_err(|e| e.message().to_string())
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "riotkvm", version, about = "riotkvm: controla el dongle RiotKVM (teclado y ratón del servidor).", long_about = None)]
 pub struct Cli {
@@ -65,7 +73,7 @@ pub struct Cli {
     #[arg(long, global = true, conflicts_with = "ble")]
     serial: bool,
     /// Espera máxima para conectar por BLE (s).
-    #[arg(long, global = true, default_value_t = 8.0, value_name = "SEG")]
+    #[arg(long, global = true, default_value_t = 8.0, value_name = "SEG", value_parser = secs)]
     ble_timeout: f64,
     /// Distribución de teclado del equipo DESTINO (es, us, gb, de, fr, it, pt, latam). Por defecto la guardada por la GUI (`%APPDATA%\riotkvm\layout.txt`), si no `es`.
     #[arg(short, long, global = true, env = "RIOTKVM_LAYOUT")]
@@ -79,8 +87,11 @@ pub struct Cli {
     /// Vuelca las órdenes enviadas a stderr.
     #[arg(short, long, global = true)]
     verbose: bool,
+    /// Abre el dongle directamente, sin pasar por la ventana de RiotKVM ni por el servicio que mantiene el enlace (RIOTKVM_DIRECT=1).
+    #[arg(long, global = true)]
+    direct: bool,
     /// Guarda en FILE los timestamps de cada orden (CSV: cola, escritura, respuesta, en µs) y
-    /// un resumen en stderr.
+    /// un resumen en stderr. OJO: el fichero contiene las teclas enviadas (también contraseñas).
     #[arg(long, global = true, value_name = "FILE")]
     trace: Option<String>,
     #[command(subcommand)]
@@ -95,7 +106,7 @@ enum Cmd {
         #[arg(long)]
         all: bool,
         /// (con --ble) segundos de escaneo.
-        #[arg(long, default_value_t = 3.0)]
+        #[arg(long, default_value_t = 3.0, value_parser = secs)]
         secs: f64,
     },
     /// Ping BLE con secuencia (RTT de enlace); en serie mide `status`.
@@ -113,14 +124,18 @@ enum Cmd {
         reset: bool,
     },
     /// Escribe TEXTO en el servidor. Sin TEXTO o con '-', lee stdin.
+    /// Si algo falla se detiene y dice cuántos caracteres están confirmados.
     Type {
         text: Option<String>,
-        /// Pausa entre caracteres (s).
-        #[arg(long, default_value_t = 0.0)]
+        /// Pausa entre pulsaciones (s). Con 0 va lo más rápido posible: algunos programas (campos de contraseña, instaladores) pierden letras.
+        #[arg(long, default_value_t = DEFAULT_DELAY, value_parser = secs)]
         delay: f64,
-        /// Pulsa Enter al final.
+        /// Pulsa Enter al final, solo si todo el texto ha llegado.
         #[arg(long)]
         enter: bool,
+        /// Se salta los N primeros caracteres (para reanudar un texto cortado).
+        #[arg(long, default_value_t = 0, value_name = "N", conflicts_with = "fw")]
+        from: usize,
         /// Usa 'type' del firmware (layout US fijo) en vez de kd/ku con el layout.
         #[arg(long)]
         fw: bool,
@@ -130,7 +145,7 @@ enum Cmd {
         #[arg(required = true)]
         combos: Vec<String>,
         /// Segundos que se mantiene cada combinación.
-        #[arg(long, default_value_t = 0.0)]
+        #[arg(long, default_value_t = 0.0, value_parser = secs)]
         hold: f64,
         /// Solo pulsar (no soltar). Ojo: el dongle suelta todo al cerrar el puerto (fin del proceso);
         /// para mantener teclas usa una macro (`riotkvm run`) con keydown/sleep/keyup.
@@ -174,26 +189,34 @@ enum Cmd {
         /// Mueve a X Y (absoluto) antes de hacer clic.
         #[arg(long, num_args = 2, value_names = ["X", "Y"], allow_negative_numbers = true)]
         at: Option<Vec<f64>>,
-        /// Usa los botones del ratón relativo.
+        /// Botones por el ratón relativo. Es lo normal salvo que el servidor guardado en la GUI sea macOS: en Linux los del absoluto pueden no llegar.
         #[arg(long = "rel")]
         relative: bool,
+        /// Botones por el ratón absoluto (lo que necesita macOS).
+        #[arg(long = "abs", conflicts_with = "relative")]
+        absolute: bool,
         /// Segundos entre clics múltiples.
-        #[arg(long, default_value_t = 0.05)]
+        #[arg(long, default_value_t = 0.05, value_parser = secs)]
         interval: f64,
     },
     /// Rueda del ratón: positivo = arriba.
     Scroll {
         #[arg(allow_negative_numbers = true)]
         amount: i64,
+        /// Por el ratón relativo (lo normal salvo en macOS).
         #[arg(long = "rel")]
         relative: bool,
+        /// Por el ratón absoluto.
+        #[arg(long = "abs", conflicts_with = "relative")]
+        absolute: bool,
     },
     /// Envía una orden cruda del protocolo del dongle (depuración): riotkvm raw kd 0x04
     Raw {
         #[arg(required = true, allow_hyphen_values = true)]
         line: Vec<String>,
     },
-    /// Ejecuta una macro (fichero o '-' para stdin). Formato: ver docs del módulo script.
+    /// Ejecuta una macro (fichero o '-' para stdin). Se comprueba entera antes de enviar nada.
+    /// Órdenes: type key keydown keyup move click down up scroll sleep delay release status raw layout mouse-mode target screen.
     Run {
         script: String,
         /// No toca el dongle: valida y muestra las órdenes que enviaría.
@@ -209,6 +232,32 @@ enum Cmd {
         #[arg(short = 'n', long, default_value_t = 100)]
         count: usize,
     },
+    /// Guarda la pantalla del servidor (capturadora HDMI) en un fichero .jpg o .png. No necesita el dongle.
+    Screen {
+        #[arg(short, long, value_name = "FICHERO")]
+        output: std::path::PathBuf,
+        /// Reduce la imagen a este ancho.
+        #[arg(long, default_value_t = 1920)]
+        max_width: u32,
+        /// Espera antes de capturar (s).
+        #[arg(long, default_value_t = 0.0, value_parser = secs)]
+        settle: f64,
+    },
+    /// Espera a que la pantalla cambie o se quede quieta. Sale con 1 si vence el plazo.
+    Wait {
+        #[arg(value_parser = ["change", "stable"])]
+        what: String,
+        #[arg(long, default_value_t = 30.0, value_parser = secs)]
+        timeout: f64,
+        /// (stable) segundos seguidos sin cambios.
+        #[arg(long, default_value_t = 1.0, value_parser = secs)]
+        quiet: f64,
+    },
+    /// Servicio en segundo plano que mantiene el enlace con el dongle entre órdenes. Arranca solo y termina tras 5 min sin uso.
+    Daemon {
+        #[command(subcommand)]
+        cmd: DaemonCmd,
+    },
     /// Imprime el script de autocompletado. Ej.: eval "$(riotkvm completion bash)"
     Completion { shell: Shell },
     /// Firmware del dongle: `riotkvm fw check` | `riotkvm fw flash [--file X] [--port P] [--dry-run]`
@@ -221,6 +270,16 @@ enum Cmd {
         #[command(subcommand)]
         cmd: tools::SdCmd,
     },
+}
+
+#[derive(Subcommand, Debug)]
+enum DaemonCmd {
+    /// Atiende en primer plano (lo que arranca solo la CLI).
+    Run,
+    /// Quién tiene el dongle (la ventana, el servicio o nadie) y quién manda.
+    Status,
+    /// Cierra el servicio y suelta el dongle.
+    Stop,
 }
 
 struct App<'a> {
@@ -243,8 +302,39 @@ impl App<'_> {
         if force_mock.is_some() || self.cli.port.as_deref() == Some("mock") {
             return Ok(Box::new(MockTransport::new().with_echo(echo)));
         }
-        let choice = if self.cli.serial { Choice::Serial(self.cli.port.clone()) } else { Choice::parse(self.cli.port.as_deref(), self.cli.ble) };
-        riotkvm_core::transport::select::open(&choice, Duration::from_secs_f64(self.cli.ble_timeout))
+        let choice = self.choice();
+        let timeout = Duration::from_secs_f64(self.cli.ble_timeout);
+        let shared = if self.cli.direct { None } else { hub::open_shared(&choice, &who(), timeout)? };
+        let t: Box<dyn Transport> = match shared {
+            Some(t) => Box::new(t),
+            None => riotkvm_core::transport::select::open(&choice, timeout)?,
+        };
+        Ok(if self.cli.verbose { Box::new(EchoTransport { inner: t, echo: Box::new(echo) }) } else { t })
+    }
+
+    fn choice(&self) -> Choice {
+        if self.cli.serial {
+            Choice::Serial(self.cli.port.clone())
+        } else {
+            Choice::parse(self.cli.port.as_deref(), self.cli.ble)
+        }
+    }
+
+    /// Conexión con quien tenga (o vaya a tener) la capturadora; `None` = usarla directamente.
+    fn screen_hub(&self) -> Result<Option<hub::HubTransport>> {
+        if self.cli.direct || hub::direct() {
+            return Ok(None);
+        }
+        let Ok(exe) = std::env::current_exe() else { return Ok(None) };
+        hub::connect_or_spawn(&who(), &exe, &["daemon", "run", "--port", "auto"].map(String::from))
+    }
+
+    /// Dice si el dongle no se anuncia porque lo está usando otro proceso de este equipo.
+    fn in_use(&self) -> Option<String> {
+        if self.env.transport_factory.is_some() {
+            return None;
+        }
+        hub::running().map(|i| if i.host == "gui" { "la ventana de RiotKVM".into() } else { "el servicio de RiotKVM (riotkvm daemon stop lo suelta)".into() })
     }
 
     fn emit(&mut self, data: Value, text: Option<String>) {
@@ -262,10 +352,15 @@ impl App<'_> {
 
     /// Abre el transporte, ejecuta y cierra (el flush final solo propaga error si el cuerpo fue bien).
     fn with_kvm<T>(&mut self, f: impl FnOnce(&mut App, &mut Kvm) -> Result<T>) -> Result<T> {
-        let t = self.make_transport(None)?;
+        self.with_transport(None, f)
+    }
+
+    fn with_transport<T>(&mut self, force_mock: Option<bool>, f: impl FnOnce(&mut App, &mut Kvm) -> Result<T>) -> Result<T> {
+        let t = self.make_transport(force_mock)?;
         let mut kvm = Kvm::new(t, &riotkvm_core::config::effective_layout(self.cli.layout.as_deref()))?;
         let r = f(self, &mut kvm);
-        let fl = kvm.t.flush();
+        // que haya llegado, no solo salido: un error del dongle posterior a la escritura daba un `ok` falso
+        let fl = kvm.t.confirm();
         let trace = kvm.t.trace();
         let cl = kvm.t.close();
         if let (Some(path), Some(tr)) = (&self.cli.trace, trace) {
@@ -279,6 +374,28 @@ impl App<'_> {
         fl?;
         cl?;
         Ok(v)
+    }
+}
+
+fn who() -> Who {
+    Who::new("riotkvm (terminal)")
+}
+
+/// Clics y rueda por el ratón relativo: lo pedido o, si no, según el sistema del servidor guardado en la GUI.
+fn via_rel(relative: bool, absolute: bool) -> bool {
+    relative || (!absolute && saved_target().1)
+}
+
+fn not_found(app: &mut App, key: &str, list: Value, what: &str) {
+    let used = app.in_use();
+    let msg = match &used {
+        Some(u) => format!("{what}: el dongle lo tiene {u}"),
+        None => what.to_string(),
+    };
+    if app.cli.json {
+        put(&app.env.stdout, &json!({ "ok": false, key: list, "error": msg, "code": 3, "inUseBy": used }).to_string());
+    } else {
+        put(&app.env.stderr, &format!("({msg})"));
     }
 }
 
@@ -303,7 +420,9 @@ fn dispatch(app: &mut App) -> Result<i32> {
         Cmd::Scan { all, secs } if cli.ble => {
             let seen = riotkvm_core::transport::ble::scan_devices(Duration::from_secs_f64(*secs), *all)?;
             let found = seen.iter().any(|s| s.ours);
-            if cli.json {
+            if !found && cli.json {
+                not_found(app, "devices", json!(seen), "ningún dongle anunciando el servicio BLE del KVM");
+            } else if cli.json {
                 app.emit(json!({ "devices": seen }), None);
             } else {
                 for d in &seen {
@@ -313,7 +432,7 @@ fn dispatch(app: &mut App) -> Result<i32> {
                     );
                 }
                 if !found {
-                    put(&app.env.stderr, "(ningún dongle anunciando el servicio BLE del KVM)");
+                    not_found(app, "devices", Value::Null, "ningún dongle anunciando el servicio BLE del KVM");
                 }
             }
             Ok(if found { 0 } else { 3 })
@@ -334,7 +453,9 @@ fn dispatch(app: &mut App) -> Result<i32> {
         Cmd::Scan { .. } => {
             let ports = (app.env.list_ports)();
             let found = ports.iter().any(|p| p.is_dongle);
-            if cli.json {
+            if !found && cli.json {
+                not_found(app, "ports", json!(ports), "ningún dongle detectado");
+            } else if cli.json {
                 app.emit(json!({ "ports": ports }), None);
             } else {
                 for p in &ports {
@@ -346,7 +467,7 @@ fn dispatch(app: &mut App) -> Result<i32> {
                     put(&app.env.stdout, &format!("{mark} {:<10} {vp}  {}", p.port, p.description));
                 }
                 if !found {
-                    put(&app.env.stderr, "(ningún dongle detectado)");
+                    not_found(app, "ports", Value::Null, "ningún dongle detectado");
                 }
             }
             Ok(if found { 0 } else { 3 })
@@ -371,9 +492,9 @@ fn dispatch(app: &mut App) -> Result<i32> {
             })?;
             Ok(0)
         }
-        Cmd::Type { text, delay, enter, fw } => {
+        Cmd::Type { text, delay, enter, from, fw } => {
             app.with_kvm(|app, kvm| {
-                let mut s = match text.as_deref() {
+                let s = match text.as_deref() {
                     None | Some("-") => {
                         let mut b = Vec::new();
                         app.env.stdin.read_to_end(&mut b).map_err(|e| Error::Transport(format!("stdin: {e}")))?;
@@ -381,15 +502,22 @@ fn dispatch(app: &mut App) -> Result<i32> {
                     }
                     Some(t) => t.to_string(),
                 };
-                if *enter {
-                    s.push('\n');
-                }
+                let mut typed = s.chars().count();
                 if *fw {
                     kvm.type_text_firmware(&s)?;
                 } else {
-                    kvm.type_text(&s, *delay)?;
+                    typed = kvm.type_from(&s, *delay, *from)?.chars;
                 }
-                app.emit(json!({ "typed": s.chars().count() }), None);
+                if *enter {
+                    // aparte: solo si el texto entero está confirmado
+                    kvm.tap(0x28, 0)?;
+                    typed += 1;
+                }
+                let confirm = kvm.t.confirm()?;
+                if cli.verbose && confirm == riotkvm_core::transport::Confirm::Dongle {
+                    put(&app.env.stderr, "nota: lo ha recibido el dongle; que el PC lo haya recogido solo lo confirma el firmware 1.4.0 o posterior por BLE");
+                }
+                app.emit(json!({ "typed": typed, "confirmedBy": confirm.name() }), None);
                 Ok(())
             })?;
             Ok(0)
@@ -469,21 +597,21 @@ fn dispatch(app: &mut App) -> Result<i32> {
             })?;
             Ok(0)
         }
-        Cmd::Click { button, count, at, relative, interval } => {
+        Cmd::Click { button, count, at, relative, absolute, interval } => {
             let screen = app.screen;
             app.with_kvm(|app, kvm| {
                 if let Some(a) = at {
                     do_move(kvm, a[0], a[1], false, screen)?;
                 }
-                kvm.click(button, *count, *relative, *interval)?;
+                kvm.click(button, *count, via_rel(*relative, *absolute), *interval)?;
                 app.emit(json!({ "button": button, "count": count }), None);
                 Ok(())
             })?;
             Ok(0)
         }
-        Cmd::Scroll { amount, relative } => {
+        Cmd::Scroll { amount, relative, absolute } => {
             app.with_kvm(|app, kvm| {
-                kvm.scroll(*amount, *relative)?;
+                kvm.scroll(*amount, via_rel(*relative, *absolute))?;
                 app.emit(json!({ "scroll": amount }), None);
                 Ok(())
             })?;
@@ -508,23 +636,31 @@ fn dispatch(app: &mut App) -> Result<i32> {
                     .map_err(|e| Error::Usage(format!("no se pudo leer el script {script:?}: {e}")))?
             };
             let screen = app.screen;
-            let t = app.make_transport(if *dry_run { Some(true) } else { None })?;
-            let mut kvm = Kvm::new(t, &riotkvm_core::config::effective_layout(cli.layout.as_deref()))?;
-            let results;
-            let r = {
-                let mut ctx = Context::new(&mut kvm);
+            let set = |ctx: &mut Context| {
                 ctx.relative = mouse_mode == "rel";
                 ctx.screen = screen;
+                ctx.clicks_via_rel = saved_target().1;
+                ctx.delay = DEFAULT_DELAY;
+            };
+            {
+                // antes de conectar siquiera
+                let mut k = Kvm::new(Box::new(MockTransport::new()), &riotkvm_core::config::effective_layout(cli.layout.as_deref()))?;
+                let mut ctx = Context::new(&mut k);
+                set(&mut ctx);
+                validate_script(&ctx, &text)?;
+            }
+            let results = app.with_transport(if *dry_run { Some(true) } else { None }, |app, kvm| {
+                if *dry_run {
+                    kvm.set_sleep(|_| {});
+                }
+                let mut ctx = Context::new(kvm);
+                set(&mut ctx);
                 let err = app.env.stderr.clone();
                 let mut step = move |n: usize, tok: &[String]| put(&err, &format!("# {n}: {}", tok.join(" ")));
                 let r = run_script(&mut ctx, &text, if cli.verbose { Some(&mut step) } else { None });
-                results = std::mem::take(&mut ctx.results);
-                r
-            };
-            let fl = kvm.t.flush();
-            let _ = kvm.t.close();
-            r?;
-            fl?;
+                let results = std::mem::take(&mut ctx.results);
+                r.map(|_| results)
+            })?;
             let list: Vec<Value> = results.iter().map(|(c, v)| json!({ "cmd": c, "value": v })).collect();
             let txt = results
                 .iter()
@@ -564,6 +700,74 @@ fn dispatch(app: &mut App) -> Result<i32> {
             })?;
             Ok(0)
         }
+        Cmd::Screen { output, max_width, settle } => {
+            let png = output.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+            let o = ShotOpts { max_width: *max_width, png, quality: 85, settle_ms: (settle * 1000.0) as u64 };
+            let s = match app.screen_hub()? {
+                Some(mut h) => h.shot(&o)?,
+                None => hub::Screen::shot(&riotkvm_video::shot::OwnScreen::default(), &o)?,
+            };
+            std::fs::write(output, &s.data).map_err(|e| Error::Usage(format!("no se pudo escribir {}: {e}", output.display())))?;
+            app.emit(
+                json!({ "file": output, "width": s.size.0, "height": s.size.1, "sourceWidth": s.source.0, "sourceHeight": s.source.1, "ageMs": s.age_ms, "source": s.desc }),
+                Some(format!("{}: {}x{}, hace {} ms", output.display(), s.size.0, s.size.1, s.age_ms)),
+            );
+            Ok(0)
+        }
+        Cmd::Wait { what, timeout, quiet } => {
+            let o = WaitOpts { change: what == "change", timeout: timeout.min(3600.0), quiet: *quiet };
+            let done = match app.screen_hub()? {
+                Some(mut h) => h.wait_screen(&o)?,
+                None => hub::Screen::wait(&riotkvm_video::shot::OwnScreen::default(), &o, &|| false)?,
+            };
+            if cli.json {
+                put(&app.env.stdout, &json!({ "ok": done, "wait": what }).to_string());
+            } else if !done {
+                put(&app.env.stderr, &format!("riotkvm: la pantalla no {} en {} s", if o.change { "ha cambiado" } else { "se ha quedado quieta" }, o.timeout));
+            }
+            Ok(if done { 0 } else { 1 })
+        }
+        Cmd::Daemon { cmd } => match cmd {
+            DaemonCmd::Run => {
+                let ran = hub::run_daemon(hub::DaemonOpts::new(app.choice()), Arc::new(riotkvm_video::shot::OwnScreen::default()))?;
+                if !ran {
+                    put(&app.env.stderr, "riotkvm: ya hay otro proceso compartiendo el dongle");
+                }
+                Ok(if ran { 0 } else { 1 })
+            }
+            DaemonCmd::Status => {
+                match hub::connect(None, &who())? {
+                    Some(mut h) => {
+                        let (i, st) = (h.info.clone(), h.state()?);
+                        let text = format!(
+                            "{} (pid {}, versión {}); control: {}",
+                            if i.host == "gui" { "la ventana de RiotKVM" } else { "servicio en segundo plano" },
+                            i.pid,
+                            i.version,
+                            match st["control"].as_str() {
+                                Some("agent") => "libre para los agentes",
+                                Some("stopped") => "la persona ha parado a los agentes",
+                                _ => "la persona",
+                            }
+                        );
+                        app.emit(json!({ "running": true, "host": i.host, "pid": i.pid, "version": i.version, "control": st["control"], "private": st["private"] }), Some(text));
+                    }
+                    None => app.emit(json!({ "running": false }), Some("nadie tiene el dongle abierto".into())),
+                }
+                Ok(0)
+            }
+            DaemonCmd::Stop => {
+                let stopped = match hub::connect(None, &who())? {
+                    Some(mut h) => {
+                        h.quit()?;
+                        true
+                    }
+                    None => false,
+                };
+                app.emit(json!({ "stopped": stopped }), Some(if stopped { "servicio parado" } else { "no había ningún servicio" }.into()));
+                Ok(0)
+            }
+        },
         Cmd::Fw { cmd } => tools::fw(app, cmd),
         Cmd::Sd { cmd } => tools::sd(app, cmd),
         Cmd::Completion { shell } => {

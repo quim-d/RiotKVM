@@ -88,10 +88,11 @@ pub fn open(choice: &Choice, ble_timeout: Duration) -> Result<Box<dyn Transport>
         Choice::Mock => Ok(Box::new(MockTransport::new())),
         Choice::BleMock => Ok(Box::new(ble_sim(BleOptions::default()).0)),
         Choice::Serial(p) => Ok(Box::new(SerialTransport::open(p.as_deref())?)),
-        Choice::Ble => Ok(Box::new(open_ble(ble_timeout)?)),
+        // un anuncio perdido o un enlace que cae nada más conectar es normal en BLE: segundo intento
+        Choice::Ble => Ok(Box::new(open_ble(ble_timeout).or_else(|_| open_ble(ble_timeout))?)),
         Choice::Auto => {
             if ble_advertising(Duration::from_millis(1200)) {
-                if let Ok(t) = open_ble(ble_timeout) {
+                if let Ok(t) = open_ble(ble_timeout).or_else(|_| open_ble(ble_timeout)) {
                     return Ok(Box::new(t));
                 }
             }

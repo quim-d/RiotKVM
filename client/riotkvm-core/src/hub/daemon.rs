@@ -96,12 +96,7 @@ impl Host for Daemon {
                 let _ = t.close(); // se rinde: se abre de cero
             }
         }
-        // un anuncio perdido o un enlace que cae nada más conectar es normal en BLE: segundo intento
-        let mut r = select::open(&self.choice, timeout);
-        if r.is_err() && !matches!(self.choice, Choice::Serial(_)) {
-            r = select::open(&self.choice, timeout);
-        }
-        let t = r?;
+        let t = select::open(&self.choice, timeout)?;
         let name = t.name().to_string();
         *l = Link { t: Some(t), err: None };
         *self.last.lock().unwrap() = Instant::now();

@@ -205,7 +205,7 @@ impl Kvm {
         self.done()
     }
 
-    pub(crate) fn tap(&mut self, usage: u16, mods: u8) -> Result<()> {
+    pub fn tap(&mut self, usage: u16, mods: u8) -> Result<()> {
         let mu = mods_to_usages(mods);
         for m in &mu {
             self.send(P::key_down(*m as i64))?;
@@ -239,8 +239,11 @@ impl Kvm {
         self.t.annotate(&format!("escribir {} caracteres", total - from));
         let mut ok = from; // confirmados
         let mut confirm = Confirm::Dongle;
-        for (i, block) in chars[from..].chunks(CONFIRM_EVERY).enumerate() {
-            let sent = (from + i * CONFIRM_EVERY + block.len()).min(total);
+        while ok < total {
+            // un Enter siempre abre bloque: no se pulsa hasta que la línea anterior está confirmada
+            let rest = &chars[ok..];
+            let len = (1..rest.len().min(CONFIRM_EVERY)).find(|&i| rest[i].iter().any(|s| s.0 == 0x28)).unwrap_or(rest.len().min(CONFIRM_EVERY));
+            let (block, sent) = (&rest[..len], ok + len);
             let r = (|| -> Result<Confirm> {
                 for strokes in block {
                     for (usage, mods) in strokes {

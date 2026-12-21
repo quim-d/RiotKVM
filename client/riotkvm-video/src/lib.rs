@@ -13,6 +13,7 @@ pub mod macsel;
 pub mod pick;
 pub mod native;
 pub mod pattern;
+pub mod shot;
 pub mod stats;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -42,13 +43,21 @@ pub struct Latest {
     info: Mutex<String>,
     child_cpu: Mutex<f64>,
     notify: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    tap: Mutex<Option<Arc<shot::Tap>>>,
 }
 
 impl Latest {
     pub fn new() -> Arc<Latest> {
         Arc::new(Latest::default())
     }
+    /// Copia los cuadros también para los agentes que los pidan (ver [`shot::Tap`]).
+    pub fn set_tap(&self, t: Arc<shot::Tap>) {
+        *self.tap.lock().unwrap() = Some(t);
+    }
     pub fn publish(&self, f: Frame) {
+        if let Some(t) = self.tap.lock().unwrap().as_ref() {
+            t.put(&f);
+        }
         let mut g = self.slot.lock().unwrap();
         if let Ok(mut e) = self.err.try_lock() {
             *e = None; // hay cuadros: el error anterior (reintento) ya no aplica

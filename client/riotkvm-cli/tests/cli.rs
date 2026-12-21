@@ -105,7 +105,7 @@ fn key() {
 
 #[test]
 fn mouse_and_click() {
-    let (r, h) = invoke(&["-p", "mock", "--screen", "1920x1080", "click", "--at", "1919", "1079", "-n", "2"], "");
+    let (r, h) = invoke(&["-p", "mock", "--screen", "1920x1080", "click", "--abs", "--at", "1919", "1079", "-n", "2"], "");
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert_eq!(h.lock().abs_pos, (32767, 32767));
     assert_eq!(h.lock().sent.iter().filter(|l| *l == "mba 1").count(), 2);
@@ -281,5 +281,75 @@ fn led_sets_and_shows_over_ble_and_serial_mocks() {
         let mut a = vec!["-p", "ble-mock"];
         a.extend(bad.iter());
         assert_eq!(invoke_full(&a, "", None, vec![]).code, 2, "{bad:?}");
+    }
+}
+
+/// Pruebas de los fallos encontrados usando la CLI contra un PC real.
+mod errores {
+    use super::*;
+
+    #[test]
+    fn los_clics_salen_por_el_relativo_salvo_que_se_pida_lo_contrario() {
+        let (r, h) = invoke(&["click", "--rel"], "");
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert_eq!(h.lock().sent, ["mbr 1", "mbr 0"]);
+        let (r, h) = invoke(&["click", "--abs"], "");
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert!(h.lock().sent.iter().all(|l| l.starts_with("mba")), "{:?}", h.lock().sent);
+        assert_eq!(invoke(&["click", "--abs", "--rel"], "").0.code, 2);
+    }
+
+    #[test]
+    fn tiempos_imposibles_son_errores_de_uso_sin_enviar_nada() {
+        for args in [&["type", "a", "--delay", "inf"][..], &["type", "a", "--delay=-1"], &["key", "a", "--hold", "nan"], &["key", "a", "--hold", "1e300"], &["click", "--interval", "inf"], &["--ble-timeout", "nan", "status"]] {
+            let (r, h) = invoke(args, "");
+            assert_eq!(r.code, 2, "{args:?}: {}", r.stderr);
+            assert!(h.lock().sent.is_empty());
+        }
+    }
+
+    #[test]
+    fn coordenadas_fuera_de_pantalla() {
+        let (r, h) = invoke(&["--screen", "1920x1080", "click", "--at", "1920", "10"], "");
+        assert_eq!(r.code, 2, "{}", r.stderr);
+        assert!(h.lock().sent.is_empty(), "{:?}", h.lock().sent);
+    }
+
+    #[test]
+    fn type_se_para_dice_por_donde_iba_y_no_pulsa_enter() {
+        let (_, h) = MockTransport::with_handle();
+        h.lock().fail_lines.insert("kd 0x05".into(), "err busy".into()); // la b
+        let o = invoke_full(&["--json", "type", "--delay", "0", "--enter", &format!("{}b", "a".repeat(20))], "", Some(&h), vec![]);
+        let v = json_last(&o.stdout);
+        assert_eq!((o.code, v["ok"].as_bool()), (4, Some(false)));
+        assert!(v["error"].as_str().unwrap().contains("Confirmados 16 de 21"), "{v}");
+        assert!(!h.lock().sent.iter().any(|l| l == "kd 0x28"));
+    }
+
+    #[test]
+    fn type_from_reanuda() {
+        let (r, h) = invoke(&["--json", "type", "--delay", "0", "--from", "2", "abcd"], "");
+        assert_eq!(json_last(&r.stdout)["typed"], 2);
+        assert_eq!(h.lock().kd_usages(), [6, 7]);
+    }
+
+    #[test]
+    fn scan_json_sin_dongle_no_dice_ok() {
+        let o = invoke_full(&["--json", "scan"], "", Some(&MockTransport::with_handle().1), vec![]);
+        let v = json_last(&o.stdout);
+        assert_eq!((o.code, v["ok"].as_bool(), v["code"].as_i64()), (3, Some(false), Some(3)));
+    }
+
+    #[test]
+    fn run_valida_antes_de_enviar_y_traza() {
+        let (r, h) = invoke(&["run", "-"], "type hola\nclick\nnoexiste\n");
+        assert_eq!(r.code, 2);
+        assert!(r.stderr.contains("línea 3") && r.stderr.contains("keydown"), "{}", r.stderr);
+        assert!(h.lock().sent.is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("t.csv");
+        let (r, _) = invoke(&["--trace", f.to_str().unwrap(), "-v", "run", "-"], "delay 0\ntype a\n");
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert!(std::fs::read_to_string(&f).unwrap().contains("kd 0x04"));
     }
 }

@@ -38,9 +38,9 @@ fn busy_para_el_texto_dice_la_posicion_y_no_envia_el_enter() {
     let (mut k, sim, _l) = sim_kvm();
     k.type_text("0123456789abcdef", 0.0).unwrap();
     sim.0.lock().unwrap().busy = 1;
-    let e = k.type_text(&format!("{}\n", "a".repeat(40)), 0.0).unwrap_err();
+    let e = k.type_text(&format!("{}\n", "a".repeat(9)), 0.0).unwrap_err();
     assert!(matches!(e, Error::Device(_)), "{e:?}");
-    assert!(e.message().contains("busy") && e.message().contains("Confirmados 0 de 41"), "{e}");
+    assert!(e.message().contains("busy") && e.message().contains("Confirmados 0 de 10"), "{e}");
     assert!(!sim.state().log.iter().any(|(op, p)| *op == ble_v1::KEY_DOWN && p[0] == 0x28), "se envió el Enter");
     assert!(sim.state().keys.is_empty(), "queda algo pulsado");
 }

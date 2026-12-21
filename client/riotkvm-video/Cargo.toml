@@ -14,7 +14,7 @@ nokhwa-backend = ["dep:nokhwa"]
 riotkvm-core = { path = "../riotkvm-core", features = ["ble"] }
 mozjpeg = "0.10"
 serde_json.workspace = true
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 [dependencies.nokhwa]
 version = "0.10"
 optional = true

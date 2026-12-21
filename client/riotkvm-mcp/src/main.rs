@@ -122,12 +122,17 @@ fn negotiate(requested: Option<&str>) -> &'static str {
 
 fn handle(sess: &Rc<RefCell<Session>>, method: &str, params: &Value, cancel: Arc<AtomicBool>) -> Result<Value, (i64, String)> {
     match method {
-        "initialize" => Ok(json!({
+        "initialize" => {
+            if let Some(n) = params.pointer("/clientInfo/name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()) {
+                sess.borrow_mut().who = format!("{} (MCP)", n.chars().take(40).collect::<String>());
+            }
+            Ok(json!({
             "protocolVersion": negotiate(params.get("protocolVersion").and_then(Value::as_str)),
             "capabilities": { "tools": { "listChanged": false } },
             "serverInfo": { "name": "riotkvm", "title": "RiotKVM (KVM de bolsillo)", "version": env!("CARGO_PKG_VERSION") },
             "instructions": catalog::INSTRUCTIONS
-        })),
+            }))
+        }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
         "tools/call" => {
@@ -278,10 +283,20 @@ fn main() {
             "riotkvm-mcp: servidor MCP (stdio) de RiotKVM en modo Code Mode (herramientas `search` y `execute`).\n\
              Variables: RIOTKVM_PORT (ble, serial, puerto, ble-mock, mock), RIOTKVM_LAYOUT, RIOTKVM_BLE_TIMEOUT, RIOTKVM_ABS_BUTTONS,\n\
              RIOTKVM_MCP_VIDEO (capture, pattern, none o nombre), RIOTKVM_MCP_RES (1920x1080@30), RIOTKVM_MCP_VIDEO_IDLE (s, 20),\n\
+             RIOTKVM_DIRECT=1 (no pasar por la ventana ni por el servicio), RIOTKVM_AGENT (nombre que ve la persona),\n\
              RIOTKVM_MCP_IDLE (s sin peticiones antes de soltar el dongle, 60). Las DKVM_MCP_* antiguas valen como alias.\n\
              Alta en Claude Code: claude mcp add riotkvm -- /ruta/a/riotkvm-mcp"
         );
         return;
+    }
+    // lo arranca hub::open_shared: el servicio que mantiene el enlace cuando la ventana no está abierta
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [d, r, p, port] = args.as_slice() {
+        if (d.as_str(), r.as_str(), p.as_str()) == ("daemon", "run", "--port") {
+            let choice = riotkvm_core::transport::select::Choice::parse(Some(port), false);
+            let ok = riotkvm_core::hub::run_daemon(riotkvm_core::hub::DaemonOpts::new(choice), Arc::new(riotkvm_video::shot::OwnScreen::default()));
+            std::process::exit(if ok.unwrap_or(false) { 0 } else { 1 });
+        }
     }
     riotkvm_core::rt::timer_resolution_1ms();
     let idle = Duration::from_secs(session::env("IDLE").and_then(|v| v.parse().ok()).unwrap_or(IDLE_RELEASE).max(1));

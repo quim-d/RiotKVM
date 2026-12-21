@@ -12,6 +12,7 @@
 pub mod ble;
 pub mod events;
 pub mod io;
+pub mod echo;
 pub mod mock;
 pub mod select;
 pub mod serial;
@@ -22,6 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use io::{IoConfig, IoTransport, Link};
+pub use echo::EchoTransport;
 pub use mock::{MockHandle, MockTransport};
 pub use serial::{find_dongle_in, list_ports, PortInfo, SerialTransport, PID, VID};
 pub use events::{LinkState, TEvent};

@@ -3,6 +3,7 @@
 use super::net::{self, Stream};
 use super::{json_err, Shot, ShotOpts, WaitOpts};
 use crate::error::{Error, Result};
+use crate::transport::select::Choice;
 use crate::transport::{Confirm, Trace, Transport};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -207,4 +208,28 @@ impl Transport for HubTransport {
         let _ = self.w.get_ref().shutdown(std::net::Shutdown::Both);
         Ok(())
     }
+}
+
+/// Enlace compartido para `choice`, arrancando el servicio si no hay nadie. `None` = abrir directamente: puerto serie, mock,
+/// `RIOTKVM_DIRECT=1` o no se pudo arrancar. Un error del dueño (sin dongle, control de la persona...) NO se esquiva.
+pub fn open_shared(choice: &Choice, who: &Who, timeout: Duration) -> Result<Option<HubTransport>> {
+    let port = match choice {
+        Choice::Auto => "auto",
+        Choice::Ble => "ble",
+        Choice::BleMock if crate::config::env("SHARE_MOCK").is_some() => "ble-mock", // pruebas
+        _ => return Ok(None),
+    };
+    if direct() {
+        return Ok(None);
+    }
+    let Ok(exe) = std::env::current_exe() else { return Ok(None) };
+    let args: Vec<String> = ["daemon", "run", "--port", port].map(String::from).into();
+    let Some(mut t) = connect_or_spawn(who, &exe, &args)? else { return Ok(None) };
+    t.open(timeout)?;
+    Ok(Some(t))
+}
+
+/// `RIOTKVM_DIRECT=1`: no usar ni arrancar el servicio.
+pub fn direct() -> bool {
+    crate::config::env("DIRECT").is_some_and(|v| !matches!(v.trim(), "" | "0" | "false"))
 }

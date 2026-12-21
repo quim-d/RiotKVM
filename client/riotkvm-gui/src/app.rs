@@ -27,16 +27,22 @@ pub struct VideoCtl {
     pub mode: Mode,
     pub desc: String,
     pub latest: Arc<Latest>,
+    /// Copia de los cuadros para los agentes (la misma al cambiar de fuente).
+    pub tap: Arc<riotkvm_video::shot::Tap>,
     ctx: egui::Context,
 }
 
 impl VideoCtl {
     pub fn start(source: Source, desc: String, mode: Mode, ctx: egui::Context) -> VideoCtl {
+        VideoCtl::start_with(source, desc, mode, ctx, riotkvm_video::shot::Tap::new())
+    }
+    fn start_with(source: Source, desc: String, mode: Mode, ctx: egui::Context, tap: Arc<riotkvm_video::shot::Tap>) -> VideoCtl {
         let latest = Latest::new();
+        latest.set_tap(tap.clone());
         let c = ctx.clone();
         latest.set_notify(move || c.request_repaint());
         let _ = riotkvm_video::start(&source, &mode, latest.clone());
-        VideoCtl { source, mode, desc, latest, ctx }
+        VideoCtl { source, mode, desc, latest, tap, ctx }
     }
     pub fn ctx_clone(&self) -> egui::Context {
         self.ctx.clone()
@@ -45,11 +51,11 @@ impl VideoCtl {
     /// Cambia de fuente en caliente: para el stream anterior (libera el dispositivo) y abre el nuevo; si falla, reintenta cada 2 s.
     pub fn switch(&mut self, source: Source, desc: String, mode: Mode) {
         self.latest.stop();
-        *self = VideoCtl::start(source, desc, mode, self.ctx.clone());
+        *self = VideoCtl::start_with(source, desc, mode, self.ctx.clone(), self.tap.clone());
     }
     pub fn restart(&mut self, mode: Mode) {
         self.latest.stop(); // el hilo antiguo termina solo (no se espera)
-        *self = VideoCtl::start(self.source.clone(), self.desc.clone(), mode, self.ctx.clone());
+        *self = VideoCtl::start_with(self.source.clone(), self.desc.clone(), mode, self.ctx.clone(), self.tap.clone());
     }
 }
 
@@ -142,6 +148,8 @@ pub struct Options {
     pub shot: Option<(Duration, std::path::PathBuf)>,
     pub exit_after: Option<Duration>,
     pub start_captured: bool,
+    /// Compartir el dongle y la pantalla con los agentes por el socket local.
+    pub share: bool,
 }
 
 pub struct App {
@@ -198,6 +206,7 @@ pub struct App {
     rep_secs: f32,
     settings: crate::settings::Settings,
     tools: crate::tools::Tools,
+    share: crate::share::Share,
 }
 
 /// Combinaciones que el SO local intercepta o son incómodas de teclear. Las etiquetas pasan por `i18n::t_or`
@@ -258,7 +267,9 @@ impl App {
         });
         let mode = opts.mouse;
         let start_captured = opts.start_captured;
+        let share = crate::share::Share::new(opts.share, session.tx.clone(), video.tap.clone(), &ctx);
         let mut app = App {
+            share,
             session,
             video,
             opts,
@@ -319,6 +330,9 @@ impl App {
         app.src_pref = app.opts.src_pref.clone();
         if let Some(n) = app.opts.video_note.clone() {
             app.note(n, true);
+        }
+        if let Some(e) = app.share.error.clone() {
+            app.note(e, true);
         }
         app.refresh_devices();
         hook::set_paste_chord(app.opts.paste_chord);
@@ -1008,10 +1022,21 @@ impl eframe::App for App {
                 if ui.button(t("top.tools")).on_hover_text(t("top.tools_tip")).clicked() {
                     self.tools.open = true;
                 }
+                self.share.menu(ui);
                 let info = self.video.latest.info();
                 ui.label(egui::RichText::new(if info.is_empty() { self.video.desc.clone() } else { info }).color(theme::GRIS));
             });
         });
+
+        // ---- turno agente / persona
+        let mut act = self.share.shortcut(&ctx);
+        act = self.share.bar(ui).or(act);
+        match act {
+            Some(crate::share::Act::Release) => self.send(Cmd::ReleaseAll),
+            Some(crate::share::Act::Uncapture) => self.set_capture_why(&ctx, false, "control devuelto al agente"),
+            None => {}
+        }
+        self.share.windows(&ctx);
 
         // ---- barra de estado
         // línea propia y siempre visible mientras haya captura: cómo salir
