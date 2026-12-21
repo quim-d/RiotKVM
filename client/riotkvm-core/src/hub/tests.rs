@@ -148,6 +148,7 @@ fn cada_agente_necesita_permiso() {
     let ask = |mut t: HubTransport| std::thread::spawn(move || t.open(Duration::from_secs(5)).map(|_| ()));
     let (a, b) = (ask(ca), ask(cb));
     until(|| g.control.asking().len() == 2);
+    assert_eq!(g.control.active_agent(), None, "sin permiso no manda nadie");
     g.control.answer("rk-prueba-A", true, false);
     g.control.answer("rk-prueba-B", false, false);
     a.join().unwrap().unwrap();

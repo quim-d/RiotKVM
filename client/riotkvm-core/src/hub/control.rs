@@ -125,7 +125,8 @@ impl Control {
     /// Agente conectado o que ha actuado hace poco.
     pub fn active_agent(&self) -> Option<String> {
         let g = self.inner.lock().unwrap();
-        g.agents.values().max_by_key(|a| a.last).map(|a| a.name.clone()).or_else(|| g.recent.as_ref().filter(|r| r.1.elapsed() < AGENT_RECENT).map(|r| r.0.clone()))
+        // sin permiso todavía no es nadie: ni manda ni se le puede quitar el control
+        g.agents.values().filter(|a| !self.ask || g.allowed.contains(&a.name)).max_by_key(|a| a.last).map(|a| a.name.clone()).or_else(|| g.recent.as_ref().filter(|r| r.1.elapsed() < AGENT_RECENT).map(|r| r.0.clone()))
     }
 
     /// La persona ha tecleado o movido el ratón. Devuelve true si con ello le ha QUITADO el control a un agente (quien

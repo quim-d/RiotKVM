@@ -33,9 +33,9 @@ Estado: **etapa 1** (solo CDC de texto). El protocolo BLE binario versionado se 
 | `ble kick` / `ble start` | Depuracion: desconecta al cliente BLE / arranca BLE si estaba en safe | `ok` |
 | `bootloader` | Suelta todo, responde `ok` y reinicia en modo descarga ROM (VID_303A PID_0009) | `ok` |
 
-Errores: `err args`, `err range`, `err overflow`, `err unknown`, `err busy` (endpoint ocupado o host suspendido que no despierta; el informe se perdio), `err nohost` (el host no ha enumerado el dongle), `err bootproto` (el host esta en boot protocol/BIOS: no se envian informes de raton), `err rollover`, `err nonascii skipped=N`.
+Errores: `err args`, `err range`, `err overflow`, `err unknown`, `err busy` (endpoint ocupado o host suspendido que no despierta; el informe se perdio; desde 1.4.0 solo tras esperar 500 ms a que haya hueco en la cola), `err nohost` (el host no ha enumerado el dongle), `err bootproto` (el host esta en boot protocol/BIOS: no se envian informes de raton), `err rollover`, `err nonascii skipped=N`.
 
-Soltado automatico: el dongle suelta teclas y botones (y reenvia el estado vacio) al **enumerar, desenumerar, suspender, reanudar** el bus y cuando el cliente **baja DTR** (cierra el puerto). Si un informe de teclado/boton falla, se reintenta hasta que el bus lo admita.
+Soltado automatico: el dongle suelta teclas y botones (y reenvia el estado vacio) al **enumerar, desenumerar, suspender, reanudar** el bus y cuando el cliente **baja DTR** (cierra el puerto). Desde 1.4.0, al irse el cliente (DTR o BLE), con `kall` y con RELEASE_ALL se suelta **detras** de lo ya recibido: antes se borraba la cola y se perdian las ultimas teclas. Si un informe de teclado/boton falla, se reintenta hasta que el bus lo admita.
 
 Remote wakeup: el descriptor declara remote wakeup; si el host esta suspendido, una orden HID lo despierta antes de enviar.
 
@@ -81,7 +81,7 @@ Una escritura (o notificacion) es una **secuencia de registros** concatenados, s
 |---|---|---|---|---|
 | 0x01 | KEY_DOWN | 1 | `usage:u8` | Pulsa un uso HID de teclado (1..0xA4 o modificadores 0xE0..0xE7) |
 | 0x02 | KEY_UP | 1 | `usage:u8` | Suelta ese uso |
-| 0x03 | RELEASE_ALL | 0 | - | Suelta teclas y botones de ambos ratones |
+| 0x03 | RELEASE_ALL | 0 | - | Suelta teclas y botones de ambos ratones, detras de lo ya enviado (antes de 1.4.0 borraba lo pendiente) |
 | 0x04 | MOUSE_REL | 2 o 4 | `dx:i8, dy:i8 [, wheel:i8, pan:i8]` | Movimiento relativo (-127..127; -128 se trata como -127) |
 | 0x05 | MOUSE_ABS | 4 o 6 | `x:u16, y:u16 [, wheel:i8, pan:i8]` | Posicion absoluta 0..32767 (valores mayores se recortan) |
 | 0x06 | BUTTONS_REL | 1 | `mask:u8` | Estado de botones del raton relativo (bit0 izq, bit1 der, bit2 medio, bit3 atras, bit4 adelante; mask > 0x1F -> ERR RANGE) |
@@ -92,6 +92,7 @@ Una escritura (o notificacion) es una **secuencia de registros** concatenados, s
 | 0x12 | SET_MODE | 1 | `mode:u8` (0=A, 1=B, 2=C) | Cambia el modo USB (ver abajo): guarda en NVS, suelta todo y **reinicia el dongle** (USB se re-enumera con otro PID y la conexion BLE se corta; el cliente debe reconectar) |
 | 0x13 | SET_LED | 5 | `mode:u8, r:u8, g:u8, b:u8, bright:u8` | Luz: `mode` 0 = auto (color segun estado), 1 = color fijo `r,g,b` al `bright` % (0..100), 2 = apagado (en auto/apagado `r,g,b,bright` se guardan igual: son el color fijo para la proxima vez). `mode > 2` o `bright > 100` -> ERR RANGE. **Persistente**: se guarda en NVS (sobrevive a reinicios; si nunca se ha tocado, auto). Sin respuesta (como SET_MODE); el estado se lee en INFO [8..12]. Firmware 1.2.0+ (INFO caps bit6); uno anterior responde ERR UNKNOWN_OP y el cliente lo muestra como "el firmware no admite control de la luz: actualizalo" |
 | 0x14 | SET_NAME | 1..21 | `n:u8, nombre:n bytes` | Nombre del dongle: 1..20 de `A-Z a-z 0-9 . _ -` (`n = 0` = volver a `RiotKVM`). Fuera de eso -> ERR RANGE; `n != len-1` -> ERR MALFORMED. **Persistente** (NVS). Se aplica al momento: nombre GAP nuevo y re-anuncio con el scan response nuevo **sin reiniciar** ni cortar al cliente. Sin respuesta (como SET_LED); el nombre se lee en INFO [13..]. Firmware 1.3.0+ (INFO caps bit7); uno anterior responde ERR UNKNOWN_OP ("el firmware no admite renombrar el dongle: actualizalo") |
+| 0x15 | SYNC | 2 | `seq:u16` | (1.4.0+, caps bit8) Barrera: responde EVT SYNCED cuando el host USB ha recogido **todos** los informes anteriores, o con error si no lo hace en 1,5 s |
 
 El estado de teclas/botones es **persistente en el dongle** (KEY_DOWN deja la tecla pulsada hasta KEY_UP/RELEASE_ALL/desconexion). Maximo 6 teclas no modificadoras a la vez.
 
@@ -103,6 +104,7 @@ Modos: **A** = solo SD (MSC), **B** = solo teclado+ratones HID, **C** = ambos. E
 | 0x81 | STATE | 3 | `flags:u8, leds:u8, mode:u8` |
 | 0x82 | PONG | 6 | `seq:u16, t_us:u32` (microsegundos del dongle desde el arranque, tomados al procesar el ping) |
 | 0x83 | ERR | 2 | `op:u8, code:u8` |
+| 0x84 | SYNCED | 3 | `seq:u16, code:u8` (0 = todo recogido; 1 `BUSY` = el host no lo recoge; 5 `NO_HOST`) |
 
 `flags` de STATE: bit0 = host USB enumerado, bit1 = host USB suspendido, bit2 = SD presente (lista), bit3 = host en boot protocol (BIOS), bit4 = HID disponible en el modo actual, bit5 = SD disponible en el modo actual. `leds`: bits del informe LED del teclado (bit0 NumLock, bit1 CapsLock, bit2 ScrollLock). `mode`: 0=A, 1=B, 2=C.
 STATE se envia al suscribirse, ante GET_STATE y **cada vez que cambia** algo de lo anterior (agrupado, como mucho cada ~20 ms).
@@ -113,7 +115,7 @@ Codigos ERR: 1 `BUSY` (informe perdido: endpoint ocupado/host suspendido que no 
 [0] proto_version = 1
 [1] fw_major   [2] fw_minor
 [3] mode       (0=A,1=B,2=C)
-[4..5] caps u16: bit0 teclado, bit1 raton rel, bit2 raton abs, bit3 MSC/SD, bit4 SET_MODE, bit5 PING, bit6 SET_LED, bit7 SET_NAME
+[4..5] caps u16: bit0 teclado, bit1 raton rel, bit2 raton abs, bit3 MSC/SD, bit4 SET_MODE, bit5 PING, bit6 SET_LED, bit7 SET_NAME, bit8 SYNC (1.4.0+)
 [6] fw_patch
 [7] reservado (0)
 [8] led_mode (0 auto, 1 fijo, 2 apagado)   [9] r  [10] g  [11] b  [12] bright (0..100)    <- solo 1.2.0+
@@ -126,6 +128,12 @@ Version del firmware = `fw_major.fw_minor.fw_patch` (semver, fuente unica `src/v
 Luz (firmware 1.2.0): INFO crece a 13 bytes con el ajuste en [8..12] y caps bit6; tampoco sube `proto_version` (SET_LED es una orden nueva y opcional: un cliente viejo nunca la envia, y un firmware viejo la salta con UNKNOWN_OP). Decisiones: en color fijo el fallo de SD **no** pinta el LED de rojo (es eleccion del usuario; el fallo sigue en la pantalla y en STATE/`status`); un cambio de ajuste se pinta al momento aunque haya actividad HID (el resto de la UI espera al silencio); NVS se escribe tras 1 s sin cambios para que arrastrar el brillo no gaste flash.
 
 Nombre (firmware 1.3.0): INFO crece a 14+n bytes (34 como mucho: con MTU 23 el central hace una lectura larga, transparente) y caps bit7; no sube `proto_version`. Nombre limitado a 20 caracteres sin espacios: el scan response legacy (31 B) lleva solo el nombre (2 + 20 B) y el `info` CDC lo muestra como `name=` sin comillas. macOS/Windows pueden cachear el nombre GAP de un dispositivo ya visto: el cliente toma el nombre de INFO al conectar, que siempre es el vigente.
+
+Firmware 1.4.0 (no sube `proto_version`):
+- **SYNC / SYNCED**: PONG solo dice que el dongle ha leido la orden; SYNCED, que el PC ha recogido las teclas.
+- **Sin perdidas**: si la cola de informes (32) se llena, el dongle espera a que el host la vacie en vez de responder BUSY; si se llena la de escrituras BLE, retrasa la respuesta ATT y el cliente se frena solo. Con 1.3.0 o anterior el cliente debe limitarse a ~14 informes de teclado por escritura y dejar ~1,2 ms por informe.
+- **Orden de llegada** entre teclado y los dos ratones (antes el teclado y el raton relativo adelantaban al absoluto: mover y hacer clic podia pulsar en el sitio viejo).
+- El raton absoluto se declara como **Pointer** (uso 0x01/0x01) y no como segundo Mouse: Linux juntaba los dos en un dispositivo y sus botones no llegaban a las ventanas.
 
 ## Orden de peticiones recomendado para el cliente
 1. Escanear por UUID de servicio (NO por nombre: es configurable); conectar; negociar MTU (247).

@@ -40,6 +40,7 @@ El bucle es siempre **captura → decidir → actuar → captura para verificar*
 | **Firmware** (`src/`) | HID teclado + ratón relativo/absoluto, microSD como USB MSC, BLE, pantalla LCD y LED RGB. Tres modos con el botón BOOT: **A** solo SD, **B** teclado y ratón, **C** todo. |
 | **`riotkvm-gui`** | Vídeo de la capturadora y captura de teclado/ratón con un clic. Pegar texto, enviar combinaciones (Ctrl+Alt+Supr, BIOS, TTY) y la ventana **Tools**. |
 | **`riotkvm`** (CLI) | Lo mismo desde la terminal y en scripts: teclas, texto, ratón, estado, firmware, microSD y luz. |
+| **Servicio** (`riotkvm daemon`) | Mantiene el enlace con el dongle entre órdenes si la ventana no está abierta. Arranca solo y se cierra tras 5 min sin uso. |
 | **`riotkvm-mcp`** | Servidor MCP para que un LLM (Claude Code, etc.) maneje el servidor: capturas, teclado y ratón en un sandbox con límites. |
 
 ### Ajustes de la GUI
@@ -79,6 +80,18 @@ claude mcp add riotkvm -- /ruta/a/riotkvm-mcp
 
 Después basta con pedírselo en lenguaje natural, por ejemplo: *«entra en la BIOS del servidor y pon la microSD como primer arranque»* o *«instala Fedora desde la SD con el disco entero»*.
 
+### Compartir el control con un agente
+
+Con la ventana abierta, la CLI y el MCP trabajan **a través de ella**: ves en directo lo que hacen y mandas tú.
+
+- **Permiso**: cada agente nuevo lo pide en la ventana (ahora, siempre o denegar).
+- **Turno visible**: «Manda el agente» o «Tienes el control». Con solo teclear o mover el ratón sobre el vídeo se lo quitas.
+- **Parar agente** (botón o **Ctrl+Shift+F11**): suelta todas las teclas y descarta lo pendiente. Sus órdenes fallan (código 6) hasta que pulses **Devolver control**.
+- **Modo privado** (menú Agente) para escribir contraseñas: el agente no recibe imágenes ni puede actuar, y no se apunta nada.
+- **Historial** de lo que ha hecho cada agente, sin el texto que ha tecleado.
+
+El socket es local y solo de tu usuario. El permiso evita accesos por descuido, no a un programa malicioso que ya corra con tu usuario: el nombre lo dice el propio agente.
+
 ## Uso rápido
 
 1. Enchufa el dongle al servidor (modo **C**) y la capturadora a su salida HDMI.
@@ -89,6 +102,8 @@ Después basta con pedírselo en lenguaje natural, por ejemplo: *«entra en la B
 riotkvm status                  # estado del dongle
 riotkvm type "hola mundo"       # teclear texto con la distribución del servidor
 riotkvm key ctrl+alt+del
+riotkvm screen -o pantalla.png  # guarda la pantalla del servidor
+riotkvm wait stable --quiet 2   # espera a que la pantalla se quede quieta
 riotkvm fw check                # versión instalada frente a la publicada
 riotkvm led 00ff00 --brillo 40  # luz verde (auto | off | RRGGBB)
 riotkvm name Rack3              # renombrar el dongle (nombre BLE y de su pantalla)

@@ -74,6 +74,10 @@ riotkvm mouse 16384 16384             # absoluto 0..32767
 riotkvm --screen 1920x1080 click --at 960 540 -n 2   # en píxeles del destino
 riotkvm mouse --rel 200 -5            # relativo
 riotkvm scroll -3
+riotkvm type "..." --from 120           # reanuda un texto cortado en el carácter 120
+riotkvm screen -o p.png               # pantalla del servidor (capturadora); no necesita el dongle
+riotkvm wait change|stable [--timeout 30] [--quiet 1]   # 0 = ocurrió, 1 = venció el plazo
+riotkvm daemon status|stop            # quién tiene el dongle; cerrar el servicio
 riotkvm raw kd 0x04                   # orden cruda (depuración)
 riotkvm info ; riotkvm stats [--reset]   # versión/tiempos y contadores del firmware (etapa 1)
 riotkvm led auto | off | ff8800 [--brillo 60]   # luz del dongle (firmware 1.2.0+, se guarda en él); sin valor, la muestra; GUI: Ajustes > Luz
@@ -83,20 +87,26 @@ riotkvm bench -n 200                  # RTT de status
 riotkvm completion bash|zsh|fish|powershell|elvish
 ```
 
-Opciones globales: `--port/-p` (o `RIOTKVM_PORT`; `mock` = dongle simulado que vuelca las órdenes a stderr), `--layout/-l`, `--screen`, `--json`, `-v`, `--trace FILE`.
+Opciones globales: `--port/-p` (o `RIOTKVM_PORT`; `mock` = dongle simulado que vuelca las órdenes a stderr), `--layout/-l`, `--screen`, `--json`, `-v` (vuelca cada orden a stderr con cualquier transporte), `--trace FILE` (con cualquier transporte; contiene las teclas enviadas), `--direct`.
 
 Variables de entorno: todas son `RIOTKVM_*`; las `DKVM_*` del nombre anterior (dkvm) siguen valiendo como alias (si están las dos, manda `RIOTKVM_*`).
 
 Salida `--json`: `{"ok":true,...}` o `{"ok":false,"error":"...","code":N}` en stdout (JSON compacto, claves en orden de inserción).
-Códigos de salida: 0 ok, 1 error, 2 uso/argumento (incluye errores de clap), 3 dongle no encontrado, 4 el dongle respondió `err`, 5 error de E/S o timeout.
+Códigos de salida: 0 ok, 1 error, 2 uso/argumento (incluye errores de clap), 3 dongle no encontrado, 4 el dongle respondió `err`, 5 error de E/S o timeout, 6 la persona tiene el control (o ha parado o no ha autorizado al agente).
+
+**Entrega confirmada.** Antes de dar por buena una orden, el cliente pregunta si ha llegado. Con firmware 1.4.0+ por BLE la respuesta es del PC (`"confirmedBy":"pc"`); si no, solo del dongle (`"dongle"`). `type` confirma cada 16 caracteres y antes de cada Enter: si algo falla se para y dice cuántos están confirmados, sin pulsar el Enter. Entre pulsaciones deja 40 ms (`--delay`; 0 = lo más rápido).
+
+**Enlace compartido.** Por BLE, la CLI y el MCP no abren el dongle: usan la ventana de RiotKVM si está abierta o, si no, un servicio en segundo plano (`riotkvm daemon run`) que arrancan ellos y termina tras 5 min sin uso (`RIOTKVM_DAEMON_IDLE`, en s). Así no se reconecta en cada orden. `--direct` o `RIOTKVM_DIRECT=1` lo evitan. `RIOTKVM_AGENT` es el nombre que ve la persona. `RIOTKVM_VIDEO` elige la capturadora del servicio (`none` = ninguna). Protocolo: `riotkvm-core/src/hub/`.
+
+**Clics.** En modo absoluto los botones salen por el ratón relativo salvo que el servidor guardado en la GUI sea macOS (`--rel`, `--abs` lo fuerzan; en macros, `target linux|windows|macos`).
 
 Ojo (firmware etapa 1): el dongle suelta teclas y botones al cerrar el puerto (baja DTR). `riotkvm key --down shift` seguido de otro proceso no mantiene nada; para mantener teclas usa una macro (`keydown`/`sleep`/`keyup` en el mismo `riotkvm run`). El cliente mantiene DTR activo mientras el puerto está abierto.
 
 Errores del dongle (`err nohost`, `err bootproto`, `err busy`, `err overflow`, `err rollover`) salen con exit 4 y una pista legible. `stats` produce dos líneas de respuesta y el transporte lo sabe. `type --fw` trocea a 240 bytes por orden (límite de 255 del firmware).
 
-Formato de macros `.riotkvm`: cabecera de `riotkvm-core/src/script.rs`. Al acabar o fallar una macro se sueltan todas las teclas y botones (`kall`, `mbr 0`, `mba 0`).
+Formato de macros `.riotkvm`: cabecera de `riotkvm-core/src/script.rs`. `run` comprueba la macro entera antes de enviar nada; `delay S` cambia la pausa entre pulsaciones (40 ms). Al acabar o fallar una macro se sueltan todas las teclas y botones (`kall`, `mbr 0`, `mba 0`).
 
-Diferencias respecto a la CLI Python: JSON compacto (sin espacios), `--fw --enter` ya no pulsa dos Enter (arreglado también en Python), `scan` muestra el nombre de producto del USB (Windows: "Dispositivo serie USB (COM7)") en vez de la descripción de pySerial, `-v` con puerto real aún no vuelca órdenes (usa `--trace`), `completion` admite también powershell y elvish.
+Diferencias respecto a la CLI Python: JSON compacto (sin espacios), `--fw --enter` ya no pulsa dos Enter (arreglado también en Python), `scan` muestra el nombre de producto del USB (Windows: "Dispositivo serie USB (COM7)") en vez de la descripción de pySerial, `completion` admite también powershell y elvish.
 
 ## 3b. Vídeo: comparativa nokhwa vs ffmpeg (medida, capturadora MS2109 "USB Video")
 

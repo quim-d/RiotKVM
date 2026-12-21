@@ -136,7 +136,7 @@ impl Share {
     pub fn windows(&mut self, ctx: &egui::Context) {
         if let Some(name) = self.control.asking().first() {
             egui::Window::new(t("sh.ask_title")).id(egui::Id::unique("agent-ask")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
-                ui.label(RichText::new(tf!("sh.ask", name)).strong());
+                ui.label(RichText::new(tf!("sh.ask", name)).size(16.0).color(theme::AMBAR));
                 ui.label(t("sh.ask_what"));
                 ui.horizontal(|ui| {
                     if ui.button(t("sh.allow")).clicked() {
