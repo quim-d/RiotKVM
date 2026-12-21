@@ -52,8 +52,34 @@ fn ours(services: &[Uuid]) -> bool {
     services.contains(&svc())
 }
 
+/// Ejecuta `f` en un hilo aparte con un tope. CoreBluetooth no contesta NADA si falta el permiso o el Bluetooth está
+/// apagado, y la espera interna de btleplug no vence nunca (`scan --ble` se quedaba colgado).
+fn bounded<T: Send + 'static>(limit: Duration, f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(limit).unwrap_or_else(|_| Err(no_answer(limit)))
+}
+
+fn no_answer(limit: Duration) -> Error {
+    let hint = if cfg!(target_os = "macos") {
+        "comprueba que está encendido y que la app desde la que lo ejecutas (Terminal, RiotKVM...) tiene permiso en Ajustes del Sistema > Privacidad y seguridad > Bluetooth"
+    } else {
+        "comprueba que está encendido"
+    };
+    Error::Transport(format!("el Bluetooth de este equipo no responde en {:.0} s: {hint}", limit.as_secs_f64()))
+}
+
+/// Margen sobre la ventana de escaneo para que el sistema conteste.
+const OS_MARGIN: Duration = Duration::from_secs(5);
+
 /// Escanea `window` y lista lo que anuncia (marca el dongle por su UUID de servicio). Para `riotkvm scan --ble`.
 pub fn scan(window: Duration, all: bool) -> Result<Vec<Seen>> {
+    bounded(window + OS_MARGIN, move || scan_now(window, all))
+}
+
+fn scan_now(window: Duration, all: bool) -> Result<Vec<Seen>> {
     let rt = rt()?;
     rt.block_on(async {
         let a = adapter().await?;
@@ -90,6 +116,10 @@ pub fn scan(window: Duration, all: bool) -> Result<Vec<Seen>> {
 
 /// ¿Hay un dongle anunciando nuestro servicio? Sale en cuanto lo ve (o al vencer `window`).
 pub fn probe(window: Duration) -> Result<bool> {
+    bounded(window + OS_MARGIN, move || probe_now(window))
+}
+
+fn probe_now(window: Duration) -> Result<bool> {
     let rt = rt()?;
     rt.block_on(async {
         let a = adapter().await?;
@@ -172,10 +202,11 @@ impl GattConnector for NativeConnector {
         status(LinkState::Searching);
         let rt = self.rt.clone();
         if self.adapter.is_none() {
-            self.adapter = Some(rt.block_on(adapter())?);
+            self.adapter = Some(rt.block_on(async { tokio::time::timeout(OS_MARGIN, adapter()).await }).unwrap_or_else(|_| Err(no_answer(OS_MARGIN)))?);
         }
         let a = self.adapter.clone().unwrap();
-        let p = rt.block_on(find(&a, &self.remembered, self.scan_window))?;
+        let limit = self.scan_window + OS_MARGIN;
+        let p = rt.block_on(async { tokio::time::timeout(limit, find(&a, &self.remembered, self.scan_window)).await }).unwrap_or_else(|_| Err(no_answer(limit)))?;
         status(LinkState::Connecting);
         let id = p.id().to_string();
         let r: Result<(Characteristic, Characteristic, Vec<tokio::task::JoinHandle<()>>)> = rt.block_on(async {
@@ -185,7 +216,7 @@ impl GattConnector for NativeConnector {
             let find = |u: &str| chars.iter().find(|c| c.uuid == chr(u)).cloned().ok_or_else(|| Error::Transport(format!("el dispositivo no tiene la característica {u} (¿firmware o caché GATT de Windows antiguos?)")));
             let cmd = find(CMD_UUID)?;
             let evt = find(EVT_UUID)?;
-            p.subscribe(&evt).await.map_err(|e| ble_err("suscribir EVT", e))?;
+            tokio::time::timeout(Duration::from_secs(4), p.subscribe(&evt)).await.map_err(|_| Error::Transport("BLE suscribir EVT: sin respuesta en 4 s".into()))?.map_err(|e| ble_err("suscribir EVT", e))?;
             let mut notif = p.notifications().await.map_err(|e| ble_err("notificaciones", e))?;
             let mut tasks = Vec::new();
             let tx = inbox.clone();
@@ -213,7 +244,7 @@ impl GattConnector for NativeConnector {
         });
         match r {
             Err(e) => {
-                let _ = rt.block_on(p.disconnect());
+                let _ = rt.block_on(async { tokio::time::timeout(Duration::from_secs(2), p.disconnect()).await });
                 Err(e)
             }
             Ok((cmd, _evt, tasks)) => {

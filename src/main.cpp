@@ -22,6 +22,7 @@ static USBCDC* cdc = nullptr;
 static TaskHandle_t loopTask = nullptr;
 static volatile int64_t rxEventUs = 0;
 static volatile bool rxEventPending = false;
+static volatile bool cdcClosed = false;
 static uint32_t bootSdMs = 0, bootUsbMs = 0;
 // guardia contra bucles de reinicio: si los 2 ultimos arranques acabaron en panic/WDT, no se inicia BLE
 static RTC_NOINIT_ATTR uint32_t crashMagic, crashCount;
@@ -53,7 +54,7 @@ static void cdcEvent(void*, esp_event_base_t, int32_t id, void* d) {
     if (!rxEventPending) { rxEventUs = esp_timer_get_time(); rxEventPending = true; }
     wakeLoop();
   } else if (id == ARDUINO_USB_CDC_LINE_STATE_EVENT) {
-    if (!((arduino_usb_cdc_event_data_t*)d)->line_state.dtr) { kvmhid::requestReleaseAll(); wakeLoop(); }  // cliente cerro el puerto
+    if (!((arduino_usb_cdc_event_data_t*)d)->line_state.dtr) { cdcClosed = true; wakeLoop(); }  // cliente cerro el puerto: soltar tras lo ya recibido
   }
 }
 
@@ -111,7 +112,7 @@ static void cmd(char* l, size_t len, int64_t evUs) {
     r = c[1] == 'd' ? kvmhid::kbdPressRaw((uint8_t)v[0]) : kvmhid::kbdReleaseRaw((uint8_t)v[0]);
     reply(kvmhid::resStr(r)); latRecord(evUs);
   } else if (!strcmp(c, "kall")) {
-    kvmhid::releaseAllNow(); reply("ok"); latRecord(evUs);
+    kvmhid::releaseAllQueued(); reply("ok"); latRecord(evUs);
   } else if (!strcmp(c, "mm")) {
     int n = num(2, 3); if (n < 0) { reply("err args"); return; }
     r = kvmhid::mouseRel((int8_t)constrain(v[0], -127L, 127L), (int8_t)constrain(v[1], -127L, 127L), n > 2 ? (int8_t)constrain(v[2], -127L, 127L) : 0);
@@ -313,6 +314,7 @@ void loop() {
   blelink::service();
   kvmhid::service();
   pump();
+  if (cdcClosed) { cdcClosed = false; kvmhid::releaseAllQueued(); }
   button();
   kvmmode::service();
   ledcfg::service();

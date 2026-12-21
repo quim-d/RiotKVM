@@ -228,9 +228,9 @@ fn script_bad_quotes() {
 }
 
 #[test]
-fn type_fw_splits_long_lines_on_char_boundaries() {
+fn type_fw_splits_long_lines() {
     let (mut k, h) = kvm("es");
-    let long = "ñ".repeat(300); // 600 bytes
+    let long = "x".repeat(600);
     k.type_text_firmware(&long).unwrap();
     let st = h.lock();
     assert!(st.typed.len() >= 3);

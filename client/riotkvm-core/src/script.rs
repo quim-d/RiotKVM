@@ -13,27 +13,36 @@
 //! down left / up left      # mantener / soltar botón
 //! scroll -3                # rueda (positivo = arriba)
 //! sleep 0.5                # segundos
+//! delay 0.1                # pausa entre caracteres de los `type` siguientes
+//! target linux             # windows | macos | linux | fedora: por dónde salen los clics
 //! release                  # suelta todas las teclas y botones
 //! status
 //! raw kd 0x04              # orden cruda del protocolo del dongle
 //! ```
 
 use crate::error::{pyrepr, usage, Error, Result};
-use crate::input::{parse_screen, Kvm};
+use crate::input::{check_secs, parse_screen, Kvm};
 use crate::layouts::get_layout;
 use serde_json::Value;
+
+/// Órdenes de las macros (para el error de orden desconocida).
+pub const COMMANDS: &str = "type key keydown keyup move click down up scroll sleep delay release status raw layout mouse-mode target screen";
 
 pub struct Context<'a> {
     pub kvm: &'a mut Kvm,
     pub relative: bool,
     pub screen: Option<(i64, i64)>,
+    /// En modo absoluto, los botones salen por el ratón relativo (ver `SessionOpts::abs_buttons_via_rel`).
+    pub clicks_via_rel: bool,
+    /// Pausa entre caracteres de `type` (orden `delay`).
+    pub delay: f64,
     /// Salida de `status`/`raw`: (orden, valor).
     pub results: Vec<(String, Value)>,
 }
 
 impl<'a> Context<'a> {
     pub fn new(kvm: &'a mut Kvm) -> Context<'a> {
-        Context { kvm, relative: false, screen: None, results: Vec::new() }
+        Context { kvm, relative: false, screen: None, clicks_via_rel: false, delay: 0.0, results: Vec::new() }
     }
 }
 
@@ -41,6 +50,12 @@ pub fn do_move(kvm: &mut Kvm, x: f64, y: f64, relative: bool, screen: Option<(i6
     if relative {
         kvm.move_rel(x as i64, y as i64, 0)
     } else if let Some((w, h)) = screen {
+        // recortar en silencio haría clic en el borde, en otro sitio del pedido
+        for (v, n, name) in [(x, w, "x"), (y, h, "y")] {
+            if !(0.0..=(n - 1) as f64).contains(&v) {
+                return usage(format!("{name}={v} fuera de la pantalla de {w}x{h} [0, {}]", n - 1));
+            }
+        }
         kvm.move_px(x, y, w, h)
     } else {
         kvm.move_abs(x as i64, y as i64)
@@ -68,7 +83,7 @@ pub fn execute(ctx: &mut Context, tok: &[String]) -> Result<()> {
     match cmd.as_str() {
         "type" => {
             need(tok, 1, 99, "type TEXTO")?;
-            ctx.kvm.type_text(&tok[1..].join(" "), 0.0)
+            ctx.kvm.type_text(&tok[1..].join(" "), ctx.delay)
         }
         "key" => {
             need(tok, 1, 99, "key COMBO...")?;
@@ -85,7 +100,7 @@ pub fn execute(ctx: &mut Context, tok: &[String]) -> Result<()> {
             need(tok, 1, 1, "keyup COMBO")?;
             ctx.kvm.key_up_name(&tok[1])
         }
-        "move" => {
+        "move" | "mouse" => {
             need(tok, 2, 2, "move X Y")?;
             let (x, y) = (num_f(&tok[1])?, num_f(&tok[2])?);
             do_move(ctx.kvm, x, y, ctx.relative, ctx.screen)
@@ -97,26 +112,37 @@ pub fn execute(ctx: &mut Context, tok: &[String]) -> Result<()> {
                 Some(s) => num_i(s)?,
                 None => 1,
             };
-            ctx.kvm.click(btn, n, ctx.relative, 0.0)
+            ctx.kvm.click(btn, n, ctx.relative || ctx.clicks_via_rel, 0.0)
         }
         "down" | "up" => {
             need(tok, 0, 1, &format!("{cmd} [BOTON]"))?;
             let btn = tok.get(1).map(String::as_str).unwrap_or("left");
             if cmd == "down" {
-                ctx.kvm.button_down(btn, ctx.relative)
+                ctx.kvm.button_down(btn, ctx.relative || ctx.clicks_via_rel)
             } else {
-                ctx.kvm.button_up(btn, ctx.relative)
+                ctx.kvm.button_up(btn, ctx.relative || ctx.clicks_via_rel)
             }
         }
         "scroll" => {
             need(tok, 1, 1, "scroll N")?;
             let n = num_i(&tok[1])?;
-            ctx.kvm.scroll(n, ctx.relative)
+            ctx.kvm.scroll(n, ctx.relative || ctx.clicks_via_rel)
         }
         "sleep" => {
             need(tok, 1, 1, "sleep SEGUNDOS")?;
-            let s = num_f(&tok[1])?;
+            let s = check_secs(num_f(&tok[1])?, "sleep")?;
             ctx.kvm.sleep(s);
+            Ok(())
+        }
+        "delay" => {
+            need(tok, 1, 1, "delay SEGUNDOS")?;
+            ctx.delay = check_secs(num_f(&tok[1])?, "delay")?;
+            Ok(())
+        }
+        "target" => {
+            need(tok, 1, 1, "target windows|macos|linux|fedora")?;
+            let os = crate::session::TargetOs::parse(&tok[1]).ok_or_else(|| Error::Usage("target: windows, macos, linux o fedora".into()))?;
+            ctx.clicks_via_rel = os.abs_buttons_via_rel();
             Ok(())
         }
         "release" => ctx.kvm.release_all(),
@@ -149,7 +175,7 @@ pub fn execute(ctx: &mut Context, tok: &[String]) -> Result<()> {
             ctx.screen = Some(parse_screen(&tok[1])?);
             Ok(())
         }
-        _ => usage(format!("orden de script desconocida: {}", pyrepr(&cmd))),
+        _ => usage(format!("orden de script desconocida: {}; valen: {COMMANDS}", pyrepr(&cmd))),
     }
 }
 
@@ -252,6 +278,21 @@ pub fn parse_script(text: &str) -> Result<Vec<(usize, Vec<String>)>> {
     Ok(out)
 }
 
+/// Comprueba la macro ENTERA sin tocar el dongle (contra uno simulado y sin esperas): un error en la línea 40 se dice
+/// antes de haber tecleado las 39 primeras. Los rechazos del dongle simulado a `raw` no cuentan: el real puede admitirlo.
+pub fn validate_script(ctx: &Context, text: &str) -> Result<()> {
+    let mut k = Kvm::new(Box::new(crate::MockTransport::new()), ctx.kvm.layout.name)?;
+    k.set_sleep(|_| {});
+    let mut c = Context { relative: ctx.relative, screen: ctx.screen, clicks_via_rel: ctx.clicks_via_rel, delay: ctx.delay, ..Context::new(&mut k) };
+    match parse_script(text)?.iter().find_map(|(n, tok)| match execute(&mut c, tok) {
+        Err(Error::Usage(m)) => Some(Error::Usage(format!("línea {n}: {m} (no se ha enviado nada)"))),
+        _ => None,
+    }) {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
 /// Ejecuta el script. Al acabar (o fallar) suelta teclas y botones.
 pub fn run_script(ctx: &mut Context, text: &str, mut on_step: Option<&mut dyn FnMut(usize, &[String])>) -> Result<()> {
     let steps = parse_script(text)?;
@@ -261,14 +302,11 @@ pub fn run_script(ctx: &mut Context, text: &str, mut on_step: Option<&mut dyn Fn
                 f(*n, tok);
             }
             if let Err(e) = execute(ctx, tok) {
-                return Err(match e {
-                    Error::Usage(m) => Error::Usage(format!("línea {n}: {m}")),
-                    other => other,
-                });
+                return Err(e.with_message(format!("línea {n}: {}", e.message())));
             }
         }
         Ok(())
     })();
-    let _ = ctx.kvm.release_all();
-    r
+    let rel = ctx.kvm.release_all();
+    r.and(rel)
 }

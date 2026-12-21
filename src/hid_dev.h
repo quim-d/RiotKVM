@@ -29,7 +29,9 @@ Res mouseAbs(int16_t x, int16_t y, int8_t wheel, int8_t pan = 0);
 Res mouseAbsButtons(uint8_t b);
 
 void requestReleaseAll();           // seguro desde cualquier tarea/evento (no envia)
-void releaseAllNow();               // solo desde la tarea de envio: pone a cero y envia
+void releaseAllNow();               // solo desde la tarea de envio: pone a cero y envia (descarta lo pendiente: el host cambio)
+void releaseAllQueued();            // igual, pero DETRAS de lo pendiente: soltar no se come las ultimas teclas
+bool idle();                        // nada en cola ni en vuelo: el host ya ha recogido todos los informes
 void service();                     // reintenta lo pendiente (informes fallidos); llamar desde loop
 bool pending();                     // hay algo por reenviar y el bus lo permite
 bool releaseRequested();            // consume la peticion de requestReleaseAll

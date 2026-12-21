@@ -1689,10 +1689,10 @@ false
 },
 {
 "r": {
-"results": [],
+"error": 2,
+"msg": "línea 3: x=-5.0 fuera de la pantalla de 800x600 [0, 799]",
 "sent": [
 "ma 32767 32767 0",
-"ma 0 32767 0",
 "kall",
 "mbr 0",
 "mba 0"
@@ -23248,9 +23248,7 @@ false
 {
 "r": {
 "sent": [
-"type hola",
-"kd 0x28",
-"ku 0x28"
+"type hola"
 ]
 },
 "text": "hola"
@@ -23271,9 +23269,7 @@ false
 "type a",
 "kd 0x28",
 "ku 0x28",
-"type b",
-"kd 0x28",
-"ku 0x28"
+"type b"
 ]
 },
 "text": "a\nb"
@@ -23302,10 +23298,7 @@ false
 },
 {
 "r": {
-"sent": [
-"kd 0x28",
-"ku 0x28"
-]
+"sent": []
 },
 "text": ""
 },

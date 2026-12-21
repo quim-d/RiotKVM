@@ -8,6 +8,7 @@ pub mod ble_v1;
 pub mod config;
 pub mod error;
 pub mod fw_version;
+pub mod hub;
 pub mod input;
 pub mod keys;
 pub mod latency;

@@ -39,6 +39,9 @@ def do_move(kvm: Kvm, x: float, y: float, relative: bool, screen: tuple[int, int
     if relative:
         kvm.move_rel(int(x), int(y))
     elif screen:
+        for v, n, name in ((x, screen[0], "x"), (y, screen[1], "y")):   # recortar haría clic en otro sitio
+            if not 0 <= v <= n - 1:
+                raise UsageError(f"{name}={v} fuera de la pantalla de {screen[0]}x{screen[1]} [0, {n - 1}]")
         kvm.move_px(x, y, *screen)
     else:
         kvm.move_abs(int(x), int(y))

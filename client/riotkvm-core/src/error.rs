@@ -12,6 +12,8 @@ pub enum Error {
     Device(String),
     /// Fallo de E/S, timeout o respuesta ilegible (5).
     Transport(String),
+    /// La persona tiene el control, ha parado al agente o no lo ha autorizado (6).
+    Paused(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -23,11 +25,22 @@ impl Error {
             Error::DeviceNotFound(_) => 3,
             Error::Device(_) => 4,
             Error::Transport(_) => 5,
+            Error::Paused(_) => 6,
+        }
+    }
+    /// El mismo tipo de error con otro mensaje.
+    pub fn with_message(&self, m: String) -> Error {
+        match self {
+            Error::Usage(_) => Error::Usage(m),
+            Error::DeviceNotFound(_) => Error::DeviceNotFound(m),
+            Error::Device(_) => Error::Device(m),
+            Error::Transport(_) => Error::Transport(m),
+            Error::Paused(_) => Error::Paused(m),
         }
     }
     pub fn message(&self) -> &str {
         match self {
-            Error::Usage(m) | Error::DeviceNotFound(m) | Error::Device(m) | Error::Transport(m) => m,
+            Error::Usage(m) | Error::DeviceNotFound(m) | Error::Device(m) | Error::Transport(m) | Error::Paused(m) => m,
         }
     }
 }

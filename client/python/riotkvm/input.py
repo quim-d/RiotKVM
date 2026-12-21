@@ -98,14 +98,14 @@ class Kvm:
 
     def type_text_firmware(self, text: str):
         """'type' nativo del dongle (layout US fijo en el firmware, una línea)."""
-        lines = text.replace("\r\n", "\n").split("\n")
-        if len(lines) > 1 and lines[-1] == "":   # el '\n' final termina la última línea (no añade un Enter extra)
-            lines.pop()
-        for line in lines:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        get_layout("us").text_strokes(text)   # valida antes de enviar nada
+        for i, line in enumerate(text.split("\n")):
+            if i:   # Enter solo donde el texto tiene un salto de línea
+                self._send(P.key_down(0x28))
+                self._send(P.key_up(0x28))
             if line:
                 self._send(P.type_text(line))
-            self._send(P.key_down(0x28))
-            self._send(P.key_up(0x28))
         self.t.flush()
 
     def press(self, combo: str, hold: float = 0.0):

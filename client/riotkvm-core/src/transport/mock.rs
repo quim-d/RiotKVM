@@ -1,7 +1,7 @@
 //! Dongle simulado: interpreta el protocolo de texto igual que src/main.cpp y guarda el estado HID.
 //! Como el transporte real, los `err` de envíos sin espera se devuelven en `flush()`.
 
-use super::Transport;
+use super::{Trace, Transport};
 use crate::error::{device_error, Error, Result};
 use crate::protocol::parse_int0;
 use std::collections::{BTreeSet, HashMap};
@@ -64,6 +64,7 @@ pub struct MockTransport {
     echo: Option<Box<dyn Fn(&str) + Send>>,
     latency: Duration,
     pending_err: Option<Error>,
+    trace: Arc<Trace>,
     opened: bool,
 }
 
@@ -83,6 +84,7 @@ impl MockTransport {
             echo: None,
             latency: Duration::ZERO,
             pending_err: None,
+            trace: Arc::new(Trace::new(200_000)),
             opened: true,
         }
     }
@@ -210,6 +212,7 @@ impl Transport for MockTransport {
         if !self.opened {
             return Err(Error::Transport("MockTransport no abierto".into()));
         }
+        let t0 = std::time::Instant::now();
         if let Some(e) = &self.echo {
             e(line);
         }
@@ -221,6 +224,7 @@ impl Transport for MockTransport {
             st.sent.push(line.to_string());
             Self::handle_line(&mut st, line)
         };
+        self.trace.record(line.to_string(), t0, t0, std::time::Instant::now(), !reply.starts_with("err"));
         if reply.starts_with("err") {
             let e = device_error(line, &reply);
             if wait {
@@ -237,6 +241,10 @@ impl Transport for MockTransport {
             Some(e) => Err(e),
             None => Ok(()),
         }
+    }
+
+    fn trace(&self) -> Option<Arc<Trace>> {
+        Some(self.trace.clone())
     }
 
     fn close(&mut self) -> Result<()> {

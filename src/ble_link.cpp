@@ -27,9 +27,9 @@ constexpr size_t MAXW = 253;  // ATT_MTU preferido 256 - 3
 
 // op de CMD
 enum : uint8_t { OP_KEY_DOWN = 1, OP_KEY_UP, OP_RELEASE_ALL, OP_MOUSE_REL, OP_MOUSE_ABS, OP_BTN_REL, OP_BTN_ABS, OP_WHEEL,
-                 OP_PING = 0x10, OP_GET_STATE, OP_SET_MODE, OP_SET_LED, OP_SET_NAME };
+                 OP_PING = 0x10, OP_GET_STATE, OP_SET_MODE, OP_SET_LED, OP_SET_NAME, OP_SYNC };
 // op de EVT
-enum : uint8_t { EV_STATE = 0x81, EV_PONG, EV_ERR };
+enum : uint8_t { EV_STATE = 0x81, EV_PONG, EV_ERR, EV_SYNCED };
 enum : uint8_t { E_BUSY = 1, E_RANGE, E_UNKNOWN_OP, E_MALFORMED, E_NO_HOST, E_NO_HID, E_BOOT_PROTO, E_ROLLOVER };
 
 // UUID 7d0d1000-9b6e-4b7a-8d3f-2a5c6e1f00NN en orden LSB primero
@@ -40,7 +40,8 @@ struct Item { uint16_t conn; uint8_t len; int64_t t; uint8_t d[MAXW]; };
 QueueHandle_t q = nullptr;
 TaskHandle_t loopT = nullptr;
 volatile uint16_t cur = NONE;
-volatile bool subscribed = false, stateForce = false;
+volatile bool subscribed = false, stateForce = false, lostWrite = false;
+volatile bool g_cliRelease = false;        // cambio de cliente: soltar teclas y botones desde loop()
 volatile uint16_t g_mtu = 23, g_itvl = 0, g_lat = 0;
 volatile int g_updRc = -1;                 // rc del ultimo ble_gap_update_params (0 = peticion aceptada por el controlador)
 volatile uint32_t g_connAt = 0, g_updAt = 0, g_updTries = 0, g_updEvents = 0;
@@ -125,6 +126,23 @@ void flushRel(Acc& a) {
   a = Acc();
 }
 
+// SYNC: se contesta cuando el host USB ha recogido TODOS los informes anteriores (o al vencer el plazo).
+struct Sync { bool on = false; uint16_t conn = 0xFFFF; uint8_t seq[2] = {0, 0}; uint32_t t0 = 0; } sync_;
+constexpr uint32_t SYNC_MS = 1500;
+void serviceSync() {
+  if (!sync_.on) return;
+  if (sync_.conn != cur) { sync_.on = false; return; }
+  uint8_t code = 0;
+  if (!tud_mounted()) code = E_NO_HOST;
+  else if (kvmhid::enabled() && !kvmhid::idle()) {
+    if (millis() - sync_.t0 < SYNC_MS) return;
+    code = E_BUSY;
+  } else if (tud_suspended()) code = E_BUSY;
+  sync_.on = false;
+  uint8_t b[5] = {EV_SYNCED, 3, sync_.seq[0], sync_.seq[1], code};
+  notifyRaw(b, 5);
+}
+
 void execute(const uint8_t* d, size_t n) {
   Acc acc;
   size_t i = 0;
@@ -145,7 +163,7 @@ void execute(const uint8_t* d, size_t n) {
         break;
       case OP_RELEASE_ALL:
         if (len != 0) { err = E_MALFORMED; break; }
-        kvmhid::releaseAllNow(); break;
+        kvmhid::releaseAllQueued(); break;   // detras de lo pendiente: soltar no se come las ultimas teclas
       case OP_MOUSE_REL:
         if (len != 2 && len != 4) { err = E_MALFORMED; break; }
         acc.x += (int8_t)p[0]; acc.y += (int8_t)p[1];
@@ -185,6 +203,10 @@ void execute(const uint8_t* d, size_t n) {
         if (len < 1 || p[0] != len - 1) { err = E_MALFORMED; break; }
         if (!devname::set(p + 1, p[0])) err = E_RANGE;
         break;
+      case OP_SYNC:      // seq:u16; respuesta EVT SYNCED cuando el host ha recogido lo anterior
+        if (len != 2) { err = E_MALFORMED; break; }
+        sync_.on = true; sync_.conn = cur; sync_.seq[0] = p[0]; sync_.seq[1] = p[1]; sync_.t0 = millis();
+        break;
       default:
         st.unknown++; err = E_UNKNOWN_OP; break;
     }
@@ -206,12 +228,14 @@ int chrAccess(uint16_t conn, uint16_t, struct ble_gatt_access_ctxt* ctxt, void* 
     if (ble_hs_mbuf_to_flat(ctxt->om, it.d, len, &got) != 0) return BLE_ATT_ERR_UNLIKELY;
     it.conn = conn; it.len = (uint8_t)got;
     st.writes++;
-    if (xQueueSend(q, &it, 0) != pdTRUE) st.dropped++;
+    // Cola llena = el host USB va mas lento que el cliente: se espera (la respuesta ATT se retrasa y el cliente se frena
+    // solo). Si aun asi no cabe se AVISA con ERR BUSY; antes la escritura entera se perdia en silencio.
+    if (xQueueSend(q, &it, pdMS_TO_TICKS(600)) != pdTRUE) { st.dropped++; lostWrite = true; if (loopT) xTaskNotifyGive(loopT); }
     else if (loopT) xTaskNotifyGive(loopT);
     return 0;
   }
   if (which == 4 && ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {    // INFO
-    uint16_t caps = 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40 | 0x80;   // bit6 = SET_LED, bit7 = SET_NAME
+    uint16_t caps = 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100;   // bit6 = SET_LED, bit7 = SET_NAME, bit8 = SYNC
     ledcfg::Cfg l = ledcfg::get();
     char nm[devname::MAX_LEN + 1]; devname::get(nm, sizeof nm);
     size_t nl = strlen(nm);
@@ -238,14 +262,14 @@ int gapEvent(struct ble_gap_event* ev, void*) {
         g_connAt = millis(); g_updTries = 0; histN = 0;
         requestParams(h);   // sin set_data_len: los comandos caben en una PDU de 27 B
         readConn(h);
-        kvmhid::requestReleaseAll(); if (loopT) xTaskNotifyGive(loopT);
+        g_cliRelease = true; if (loopT) xTaskNotifyGive(loopT);
       }
       advStart();  // seguir anunciando (tambien con cliente) para poder desplazarlo
       break;
     case BLE_GAP_EVENT_DISCONNECT: {
       uint16_t h = ev->disconnect.conn.conn_handle;
       if (h == cur) { cur = NONE; subscribed = false; }
-      kvmhid::requestReleaseAll(); if (loopT) xTaskNotifyGive(loopT);
+      g_cliRelease = true; if (loopT) xTaskNotifyGive(loopT);   // el cliente se fue: soltar DETRAS de lo ya recibido
       advStart();
       break; }
     case BLE_GAP_EVENT_SUBSCRIBE:
@@ -358,12 +382,20 @@ void service() {
     if (now - g_updAt >= gap) { requestParams(cur); readConn(cur); }
   }
   Item it;
+  static uint16_t last = NONE;     // ultimo cliente del que se ejecuto algo
   while (xQueueReceive(q, &it, 0) == pdTRUE) {
-    if (it.conn != cur) continue;  // del cliente desplazado/desconectado
+    // Lo que un cliente escribio antes de desconectarse se ejecuta (se acepto con respuesta ATT); lo del cliente
+    // DESPLAZADO por otro, no.
+    if (it.conn != cur && !(cur == NONE && it.conn == last)) continue;
+    if (g_cliRelease && it.conn == cur && last != cur) { g_cliRelease = false; kvmhid::releaseAllQueued(); }  // antes de lo primero del cliente nuevo
+    last = it.conn;
     kvmhid::setRx(it.t); kvmhid::markExec();
     execute(it.d, it.len);
     kvmhid::setRx(0);
   }
+  if (g_cliRelease) { g_cliRelease = false; kvmhid::releaseAllQueued(); }
+  if (lostWrite) { lostWrite = false; sendErr(0, E_BUSY); }
+  serviceSync();
   uint8_t s[3]; stateBytes(s);
   bool changed = memcmp(s, lastState, 3) != 0;
   if (stateForce || (changed && millis() - lastStateMs >= 20)) {

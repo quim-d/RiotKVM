@@ -13,7 +13,7 @@ pub mod remember;
 
 pub use gatt::*;
 
-use super::{LinkState, TEvent, Transport};
+use super::{Confirm, LinkState, TEvent, Trace, Transport};
 use crate::error::{Error, Result};
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -55,6 +55,8 @@ pub enum Decoded {
     /// Estado empujado por el dongle sin que se pida.
     Status(String),
     Pong { seq: u32 },
+    /// Respuesta a la barrera: el PC ha recogido todo lo anterior (`err` = no lo ha hecho a tiempo).
+    Synced { seq: u32, err: Option<String> },
     /// Error asíncrono notificado por el dongle (se devuelve en el siguiente `flush`).
     Err(String),
 }
@@ -67,6 +69,18 @@ pub trait Codec: Send {
     fn decode(&mut self, evt: &[u8]) -> Vec<Decoded>;
     /// Trama de ping con secuencia (`None` si el protocolo no tiene ping).
     fn ping(&mut self, seq: u32) -> Option<Vec<u8>>;
+    /// Trama de barrera (`None` = el protocolo no tiene; se usa el ping).
+    fn sync(&mut self, _seq: u32) -> Option<Vec<u8>> {
+        None
+    }
+    /// ¿El INFO dice que el firmware admite la barrera?
+    fn info_has_sync(&self, _bytes: &[u8]) -> bool {
+        false
+    }
+    /// Informes USB que produce un registro de teclado o botones (0 = movimiento u órdenes sin informe).
+    fn reports(&self, _record: &[u8]) -> usize {
+        0
+    }
     /// ¿Se pueden concatenar varias tramas en una escritura? (agrupación hasta la MTU)
     fn concat_ok(&self) -> bool {
         false
@@ -128,14 +142,26 @@ impl Default for BleOptions {
     }
 }
 
+/// Informes de teclado/botones por escritura. El firmware anterior a 1.4.0 solo guarda 32 y ejecuta la escritura entera de
+/// golpe: una escritura llena (80 teclas) perdía más de la mitad con `err busy`.
+pub const MAX_REPORTS_PER_WRITE: usize = 14;
+/// Tiempo que se deja al PC para recoger cada informe (USB: uno por ms) antes de la siguiente escritura con teclas.
+const REPORT_TIME: Duration = Duration::from_micros(1200);
+/// Firmware sin barrera: tras el pong aún pueden quedar en su cola hasta 32 informes, y soltar o desconectar los borra.
+const OLD_FW_DRAIN: Duration = Duration::from_millis(40);
+
 struct Shared {
     state: Mutex<LinkState>,
     /// Primer error diferido de envíos sin espera (se devuelve en `flush`).
     pending_err: Mutex<Option<Error>>,
     events: Mutex<VecDeque<TEvent>>,
+    trace: Arc<Trace>,
 }
 
 pub struct BleTransport {
+    /// Algo de lo enviado aún no se ha confirmado.
+    unconfirmed: bool,
+    last_confirm: Confirm,
     tx: Sender<Inbox>,
     shared: Arc<Shared>,
     join: Option<JoinHandle<()>>,
@@ -150,13 +176,14 @@ impl BleTransport {
             state: Mutex::new(LinkState::Searching),
             pending_err: Mutex::new(None),
             events: Mutex::new(VecDeque::new()),
+            trace: Arc::new(Trace::new(200_000)),
         });
         let (sh, o, tx2) = (shared.clone(), opts.clone(), tx.clone());
         let join = std::thread::Builder::new()
             .name("riotkvm-ble".into())
             .spawn(move || link_thread(connector, codec, o, rx, tx2, sh))
             .expect("hilo BLE");
-        BleTransport { tx, shared, join: Some(join), opts }
+        BleTransport { unconfirmed: false, last_confirm: Confirm::Dongle, tx, shared, join: Some(join), opts }
     }
 
     /// Como `spawn`, pero espera a que haya enlace (CLI) o devuelve `DeviceNotFound` al vencer `timeout`.
@@ -192,6 +219,7 @@ impl Transport for BleTransport {
     }
 
     fn send(&mut self, line: &str, wait: bool) -> Result<Option<String>> {
+        self.unconfirmed |= !matches!(line.split(' ').next(), Some("status" | "info"));
         if !self.shared.state.lock().unwrap().is_connected() {
             let e = self.down();
             if wait {
@@ -226,6 +254,33 @@ impl Transport for BleTransport {
             Some(e) => Err(e),
             None => Ok(()),
         }
+    }
+
+    fn confirm(&mut self) -> Result<Confirm> {
+        if !self.unconfirmed {
+            self.flush()?;
+            return Ok(self.last_confirm);
+        }
+        self.unconfirmed = false;
+        if !self.shared.state.lock().unwrap().is_connected() {
+            return Err(self.shared.pending_err.lock().unwrap().take().unwrap_or_else(|| self.down()));
+        }
+        let (r, rx) = channel();
+        self.tx.send(Inbox::Sync(r)).map_err(|_| Error::Transport("hilo BLE terminado".into()))?;
+        let res = rx.recv_timeout(self.opts.reply_timeout + Duration::from_secs(2)).unwrap_or_else(|_| Err(Error::Transport("el dongle no confirma lo enviado (sin respuesta BLE)".into())));
+        // un ERR concreto (busy, sin host...) dice más que el fallo de la barrera
+        if let Some(e) = self.shared.pending_err.lock().unwrap().take() {
+            return Err(e);
+        }
+        self.last_confirm = res?;
+        if self.last_confirm == Confirm::Dongle {
+            std::thread::sleep(OLD_FW_DRAIN);
+        }
+        Ok(self.last_confirm)
+    }
+
+    fn trace(&self) -> Option<Arc<Trace>> {
+        Some(self.shared.trace.clone())
     }
 
     fn poll_error(&mut self) -> Result<()> {
@@ -289,6 +344,30 @@ fn set_state(sh: &Shared, s: LinkState) {
     }
 }
 
+/// Lo que se tira porque no hay enlace. Si era entrada, queda anotado: el siguiente `flush`/`confirm` lo dice en vez de
+/// dar por bueno un texto que no salió.
+fn drop_unsent(sh: &Shared, m: Inbox) {
+    let down = || Error::Transport("sin enlace BLE".into());
+    match m {
+        Inbox::Out { reply: Some(r), .. } => {
+            let _ = r.send(Err(down()));
+        }
+        Inbox::Out { reply: None, .. } => {
+            sh.pending_err.lock().unwrap().get_or_insert(Error::Transport("enlace BLE perdido a mitad del envío: parte no ha salido".into()));
+        }
+        Inbox::Flush(r) => {
+            let _ = r.send(Ok(()));
+        }
+        Inbox::Ping(r) => {
+            let _ = r.send(Err(down()));
+        }
+        Inbox::Sync(r) => {
+            let _ = r.send(Err(down()));
+        }
+        Inbox::Evt(_) | Inbox::Lost(_) | Inbox::Close => {}
+    }
+}
+
 struct Waiting {
     reply: Sender<Result<String>>,
     since: Instant,
@@ -307,16 +386,7 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
             loop {
                 match rx.try_recv() {
                     Ok(Inbox::Close) => break 'outer,
-                    Ok(Inbox::Out { reply: Some(r), .. }) => {
-                        let _ = r.send(Err(Error::Transport("sin enlace BLE".into())));
-                    }
-                    Ok(Inbox::Flush(r)) => {
-                        let _ = r.send(Ok(()));
-                    }
-                    Ok(Inbox::Ping(r)) => {
-                        let _ = r.send(Err(Error::Transport("sin enlace BLE".into())));
-                    }
-                    Ok(_) => {}
+                    Ok(m) => drop_unsent(&sh, m),
                     Err(_) => break,
                 }
             }
@@ -332,13 +402,8 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                     while t0.elapsed() < wait {
                         match rx.recv_timeout(Duration::from_millis(20)) {
                             Ok(Inbox::Close) => break 'outer,
-                            Ok(Inbox::Out { reply: Some(r), .. }) => {
-                                let _ = r.send(Err(Error::Transport("sin enlace BLE".into())));
-                            }
-                            Ok(Inbox::Flush(r)) => {
-                                let _ = r.send(Ok(()));
-                            }
-                            _ => {}
+                            Ok(m) => drop_unsent(&sh, m),
+                            Err(_) => {}
                         }
                     }
                 }
@@ -347,8 +412,10 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
         let mut link = link;
         // compatibilidad de protocolo: se lee INFO antes de dar el enlace por bueno
         let mut info_name = None;
+        let mut has_sync = false;
         if let Ok(info) = link.read_info() {
             info_name = codec.info_name(&info);
+            has_sync = codec.info_has_sync(&info);
             if let Err(e) = codec.check_info(&info) {
                 link.disconnect();
                 attempt += 1;
@@ -370,6 +437,9 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
         }
         let mut waiting: VecDeque<Waiting> = VecDeque::new();
         let mut ping: Option<(u32, Instant, Sender<Result<Duration>>)> = None;
+        let mut sync: Option<(u32, Instant, Sender<Result<Confirm>>)> = None;
+        let mut unconfirmed = false; // hay entrada escrita que ninguna barrera ha confirmado
+        let mut keys_ready = Instant::now(); // cuándo habrá recogido el PC las teclas ya escritas
 
         // ---- servir
         let move_gap = opts.move_gap;
@@ -395,6 +465,10 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
             if ping.as_ref().map(|p| p.1.elapsed() > opts.reply_timeout).unwrap_or(false) {
                 let p = ping.take().unwrap();
                 let _ = p.2.send(Err(Error::Transport("sin pong (timeout BLE)".into())));
+            }
+            if sync.as_ref().map(|p| p.1.elapsed() > opts.reply_timeout + Duration::from_secs(1)).unwrap_or(false) {
+                let p = sync.take().unwrap();
+                let _ = p.2.send(Err(Error::Transport("el dongle no confirma lo enviado (timeout BLE)".into())));
             }
             let Some(first) = first else { continue };
             // drenar todo lo pendiente para agrupar en escrituras
@@ -435,13 +509,30 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
             let mut last_start = 0usize;
             let mut flushes: Vec<Sender<Result<()>>> = Vec::new();
             let mut buf_t: Option<Instant> = None; // encolado del registro más antiguo de `buf`
+            let mut buf_reports = 0usize;
+            let mut buf_lines: Vec<(String, Instant)> = Vec::new();
+            let mut batch = batch.into_iter();
+            let r: std::result::Result<(), String> = 'batch: {
             macro_rules! write_buf {
                 () => {
                     if !buf.is_empty() {
-                        let tw = Instant::now();
-                        if let Err(e) = link.write_cmd(&buf) {
-                            break 'serve e.message().to_string();
+                        if buf_reports > 0 {
+                            std::thread::sleep(keys_ready.saturating_duration_since(Instant::now()));
                         }
+                        let tw = Instant::now();
+                        unconfirmed = true;
+                        let w = link.write_cmd(&buf);
+                        for (l, t) in buf_lines.drain(..) {
+                            sh.trace.record(l, t, tw, Instant::now(), w.is_ok());
+                        }
+                        if let Err(e) = w {
+                            break 'batch Err(e.message().to_string());
+                        }
+                        // con barrera (1.4.0+) el dongle espera a que haya hueco y nos frena él
+                        if buf_reports > 0 && !has_sync {
+                            keys_ready = Instant::now() + REPORT_TIME * buf_reports as u32;
+                        }
+                        buf_reports = 0;
                         // el hueco se cuenta desde que EMPIEZA la escritura: con respuesta (macOS, ~28 ms) la llamada ya
                         // dura más que el hueco y contarlo desde el final retrasaba cada movimiento otros `move_gap`
                         last_write = tw;
@@ -452,14 +543,14 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                     last_start = 0;
                 };
             }
-            for m in batch {
+            while let Some(m) = batch.next() {
                 match m {
                     Inbox::Close => {
                         write_buf!();
                         link.disconnect();
                         break 'outer;
                     }
-                    Inbox::Lost(r) => break 'serve r,
+                    Inbox::Lost(r) => break 'batch Err(r),
                     Inbox::Evt(bytes) => {
                         for d in codec.decode(&bytes) {
                             match d {
@@ -473,6 +564,20 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                                 }
                                 Decoded::Err(m) => {
                                     sh.pending_err.lock().unwrap().get_or_insert(Error::Device(m));
+                                }
+                                Decoded::Synced { seq: s, err } => {
+                                    if sync.as_ref().is_some_and(|p| p.0 == s) {
+                                        let p = sync.take().unwrap();
+                                        unconfirmed = false;
+                                        let _ = p.2.send(match err {
+                                            None => Ok(Confirm::Host),
+                                            Some(m) => Err(Error::Device(m)),
+                                        });
+                                    }
+                                }
+                                Decoded::Pong { seq: s } if sync.as_ref().is_some_and(|p| p.0 == s) => {
+                                    unconfirmed = false;
+                                    let _ = sync.take().unwrap().2.send(Ok(Confirm::Dongle));
                                 }
                                 Decoded::Pong { seq: s } => {
                                     if let Some((want, t, r)) = ping.take() {
@@ -489,6 +594,22 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                         }
                     }
                     Inbox::Flush(r) => flushes.push(r),
+                    Inbox::Sync(r) => {
+                        seq = (seq + 1) & 0xFFFF;
+                        let frame = if has_sync { codec.sync(seq) } else { None }.or_else(|| codec.ping(seq));
+                        write_buf!();
+                        match frame {
+                            Some(f) => {
+                                sync = Some((seq, Instant::now(), r));
+                                if let Err(e) = link.write_cmd(&f) {
+                                    break 'batch Err(e.message().to_string());
+                                }
+                            }
+                            None => {
+                                let _ = r.send(Ok(Confirm::Dongle));
+                            }
+                        }
+                    }
                     Inbox::Ping(r) => {
                         seq = (seq + 1) & 0xFFFF;
                         match codec.ping(seq) {
@@ -496,7 +617,7 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                                 write_buf!();
                                 ping = Some((seq, Instant::now(), r));
                                 if let Err(e) = link.write_cmd(&frame) {
-                                    break 'serve e.message().to_string();
+                                    break 'batch Err(e.message().to_string());
                                 }
                             }
                             None => {
@@ -525,7 +646,7 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                                     if let Some(r) = reply {
                                         let _ = r.send(Err(e.clone()));
                                     }
-                                    break 'serve e.message().to_string();
+                                    break 'batch Err(e.message().to_string());
                                 }
                             }
                         }
@@ -538,7 +659,7 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                                 }
                                 for f in frames {
                                     if let Err(e) = link.write_cmd(&f) {
-                                        break 'serve e.message().to_string();
+                                        break 'batch Err(e.message().to_string());
                                     }
                                 }
                             } else {
@@ -549,7 +670,7 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                                     if !codec.concat_ok() {
                                         write_buf!();
                                         if let Err(e) = link.write_cmd(&f) {
-                                            break 'serve e.message().to_string();
+                                            break 'batch Err(e.message().to_string());
                                         }
                                         continue;
                                     }
@@ -560,10 +681,15 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                                         buf.extend_from_slice(&m);
                                         continue;
                                     }
-                                    if buf.len() + f.len() > max_payload {
+                                    let n = codec.reports(&f);
+                                    if buf.len() + f.len() > max_payload || (n > 0 && buf_reports + n > MAX_REPORTS_PER_WRITE) {
                                         write_buf!();
                                     }
                                     last_start = buf.len();
+                                    buf_reports += n;
+                                    if buf_lines.last().map(|l| l.1 != t_enq || l.0 != line).unwrap_or(true) {
+                                        buf_lines.push((line.clone(), t_enq));
+                                    }
                                     buf_t.get_or_insert(t_enq);
                                     buf.extend_from_slice(&f);
                                 }
@@ -573,6 +699,21 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                 }
             }
             write_buf!();
+            Ok(())
+            };
+            if let Err(lost) = r {
+                // lo que quedaba en el lote o en el búfer no ha salido
+                if !buf.is_empty() {
+                    drop_unsent(&sh, Inbox::Out { line: String::new(), reply: None, t: Instant::now() });
+                }
+                for m in batch {
+                    drop_unsent(&sh, m);
+                }
+                for f in flushes {
+                    let _ = f.send(Ok(()));
+                }
+                break 'serve lost;
+            }
             for f in flushes {
                 let _ = f.send(Ok(()));
             }
@@ -584,6 +725,11 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
         }
         if let Some(p) = ping.take() {
             let _ = p.2.send(Err(Error::Transport("enlace BLE perdido".into())));
+        }
+        if let Some(p) = sync.take() {
+            let _ = p.2.send(Err(Error::Transport(format!("enlace BLE perdido antes de confirmar lo enviado: {lost}"))));
+        } else if unconfirmed {
+            sh.pending_err.lock().unwrap().get_or_insert(Error::Transport(format!("enlace BLE perdido sin confirmar lo último enviado: {lost}")));
         }
         link.disconnect();
         attempt = 1;

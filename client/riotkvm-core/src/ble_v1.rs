@@ -26,10 +26,15 @@ pub const SET_MODE: u8 = 0x12;
 pub const SET_LED: u8 = 0x13;
 /// Nombre del dongle (firmware 1.3.0+): `n, nombre`. Ver [`crate::name`].
 pub const SET_NAME: u8 = 0x14;
+/// Barrera (firmware 1.4.0+): `seq`. El dongle responde SYNCED cuando el PC ha recogido todo lo anterior.
+pub const SYNC: u8 = 0x15;
 // EVT
 pub const STATE: u8 = 0x81;
 pub const PONG: u8 = 0x82;
 pub const ERR: u8 = 0x83;
+pub const SYNCED: u8 = 0x84;
+/// Bit de `caps` (INFO) que anuncia SYNC.
+pub const CAP_SYNC: u16 = 0x100;
 
 /// Un registro `[op][len][payload]`.
 pub fn record(op: u8, payload: &[u8]) -> Vec<u8> {
@@ -114,7 +119,7 @@ pub fn info_text(b: &[u8]) -> String {
         return format!("info ilegible ({} bytes)", b.len());
     }
     let caps = u16::from_le_bytes([b[4], b[5]]);
-    let names = ["teclado", "raton-rel", "raton-abs", "msc/sd", "set-mode", "ping", "luz", "nombre"];
+    let names = ["teclado", "raton-rel", "raton-abs", "msc/sd", "set-mode", "ping", "luz", "nombre", "confirma"];
     let c: Vec<&str> = names.iter().enumerate().filter(|(i, _)| caps & (1 << i) != 0).map(|(_, n)| *n).collect();
     let fw = crate::FwVersion::from_info(b).expect("len >= 6");
     let led = crate::Led::from_info_bytes(b).map(|l| format!(" led={l}")).unwrap_or_default();
@@ -277,6 +282,10 @@ impl Codec for BleV1 {
                     out.push(Decoded::Status(t));
                 }
                 (PONG, 6) => out.push(Decoded::Pong { seq: u16::from_le_bytes([p[0], p[1]]) as u32 }),
+                (SYNCED, 3) => out.push(Decoded::Synced {
+                    seq: u16::from_le_bytes([p[0], p[1]]) as u32,
+                    err: (p[2] != 0).then(|| format!("el PC no ha recogido lo enviado: err {}{}", err_name(p[2]), err_hint(p[2]))),
+                }),
                 (ERR, 2) if p[0] == SET_LED && p[1] == 3 => out.push(Decoded::Err(crate::led::UNSUPPORTED.into())),
                 (ERR, 2) if p[0] == SET_NAME && p[1] == 3 => out.push(Decoded::Err(crate::name::UNSUPPORTED.into())),
                 (ERR, 2) => out.push(Decoded::Err(format!("el dongle notificó err {} (op 0x{:02x}){}", err_name(p[1]), p[0], err_hint(p[1])))),
@@ -288,6 +297,22 @@ impl Codec for BleV1 {
 
     fn ping(&mut self, seq: u32) -> Option<Vec<u8>> {
         Some(record(PING, &(seq as u16).to_le_bytes()))
+    }
+
+    fn sync(&mut self, seq: u32) -> Option<Vec<u8>> {
+        Some(record(SYNC, &(seq as u16).to_le_bytes()))
+    }
+
+    fn info_has_sync(&self, b: &[u8]) -> bool {
+        b.len() >= 6 && u16::from_le_bytes([b[4], b[5]]) & CAP_SYNC != 0
+    }
+
+    fn reports(&self, r: &[u8]) -> usize {
+        match r.first() {
+            Some(&(KEY_DOWN | KEY_UP | BUTTONS_REL | BUTTONS_ABS)) => 1,
+            Some(&RELEASE_ALL) => 3,
+            _ => 0,
+        }
     }
 
     fn concat_ok(&self) -> bool {
@@ -338,6 +363,10 @@ pub mod sim {
         pub led: Option<[u8; 5]>,
         /// Nombre (SET_NAME). `None` = simula un firmware anterior a 1.3.0 (responde UNKNOWN_OP; INFO sin nombre).
         pub name: Option<String>,
+        /// Admite SYNC (firmware 1.4.0). `false` = simula uno anterior.
+        pub sync: bool,
+        /// Las próximas N órdenes de teclado se pierden con ERR BUSY.
+        pub busy: u32,
         pub t0: Option<std::time::Instant>,
     }
 
@@ -347,7 +376,7 @@ pub mod sim {
     impl Sim {
         /// Estado inicial: host enumerado, HID y SD disponibles, modo C.
         pub fn new() -> Sim {
-            Sim(Arc::new(Mutex::new(SimState { mode: 2, flags: 0b0011_0101, t0: Some(std::time::Instant::now()), led: Some([0, 0, 255, 70, 35]), name: Some(crate::name::DEFAULT.into()), ..Default::default() })))
+            Sim(Arc::new(Mutex::new(SimState { mode: 2, flags: 0b0011_0101, t0: Some(std::time::Instant::now()), led: Some([0, 0, 255, 70, 35]), name: Some(crate::name::DEFAULT.into()), sync: true, ..Default::default() })))
         }
         pub fn state(&self) -> SimState {
             self.0.lock().unwrap().clone()
@@ -367,6 +396,10 @@ pub mod sim {
                     b[2] = 3; // 1.3.0
                     b[4] |= 0x80;
                     b.extend_from_slice(&crate::name::payload(n));
+                    if s.sync {
+                        b[2] = 4; // 1.4.0
+                        b[5] |= 1;
+                    }
                 }
             }
             b
@@ -388,6 +421,10 @@ pub mod sim {
                 match (op, p.len()) {
                     (KEY_DOWN | KEY_UP | RELEASE_ALL | MOUSE_REL | MOUSE_ABS | BUTTONS_REL | BUTTONS_ABS | WHEEL, _) if !hid_ok => err(6, &mut evts),
                     (KEY_DOWN | KEY_UP | RELEASE_ALL | MOUSE_REL | MOUSE_ABS | BUTTONS_REL | BUTTONS_ABS | WHEEL, _) if !host => err(5, &mut evts),
+                    (KEY_DOWN | KEY_UP, 1) if s.busy > 0 => {
+                        s.busy -= 1;
+                        err(1, &mut evts)
+                    }
                     (KEY_DOWN, 1) => {
                         let u = p[0];
                         if !((1..=0xA4).contains(&u) || (0xE0..=0xE7).contains(&u)) {
@@ -441,6 +478,7 @@ pub mod sim {
                         pl.extend_from_slice(&t.to_le_bytes());
                         evts.extend(record(PONG, &pl));
                     }
+                    (SYNC, 2) if s.sync => evts.extend(record(SYNCED, &[p[0], p[1], if !host { 5 } else { 0 }])),
                     (GET_STATE, 0) => evts.extend(record(STATE, &[s.flags, s.leds, s.mode])),
                     (SET_MODE, 1) if p[0] <= 2 => {
                         s.mode = p[0];
@@ -563,7 +601,7 @@ mod tests {
         assert!(c.encode("name").is_err());
         // INFO de 1.3.0: caps bit7 y name=
         let sim = sim::Sim::new();
-        assert_eq!(info_text(&sim.info_bytes()), "proto=1 fw=1.3.0 mode=C caps=teclado,raton-rel,raton-abs,msc/sd,set-mode,ping,luz,nombre led=auto name=RiotKVM");
+        assert_eq!(info_text(&sim.info_bytes()), "proto=1 fw=1.4.0 mode=C caps=teclado,raton-rel,raton-abs,msc/sd,set-mode,ping,luz,nombre,confirma led=auto name=RiotKVM");
         assert_eq!(c.info_name(&sim.info_bytes()), Some("RiotKVM".into()));
         // simulador: aplica, valida y len 0 vuelve a RiotKVM
         assert!(sim.handle(&enc(&mut c, "name Rack3").concat()).is_empty());

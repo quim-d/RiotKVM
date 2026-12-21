@@ -27,7 +27,13 @@ public:
   uint16_t _onGetDescriptor(uint8_t* dst) override {
     memcpy(dst, kbdDesc, sizeof(kbdDesc));
     memcpy(dst + sizeof(kbdDesc), relDesc, sizeof(relDesc));
-    memcpy(dst + sizeof(kbdDesc) + sizeof(relDesc), absDesc, sizeof(absDesc));
+    uint8_t* a = dst + sizeof(kbdDesc) + sizeof(relDesc);
+    memcpy(a, absDesc, sizeof(absDesc));
+    // El raton absoluto se declara como Pointer (0x01) y no como Mouse (0x02). Linux agrupa las colecciones con el mismo
+    // uso de aplicacion en UN dispositivo de entrada: con dos "Mouse", los botones del absoluto se repetian y acababan en
+    // otros codigos (el clic no llegaba a las ventanas). Con usos distintos crea dos dispositivos, cada uno con su
+    // BTN_LEFT, como la tableta USB de QEMU. Windows (mouhid) y macOS aceptan los dos usos.
+    if (a[2] == 0x09 && a[3] == HID_USAGE_DESKTOP_MOUSE) a[3] = HID_USAGE_DESKTOP_POINTER;
     return sizeof(kbdDesc) + sizeof(relDesc) + sizeof(absDesc);
   }
   void _onOutput(uint8_t id, const uint8_t* b, uint16_t len) override {  // contexto usbd: solo guardar
@@ -54,9 +60,9 @@ void histAdd(Hist& h, int64_t d) {
   h.b[i]++; h.n++; h.sum += u; if (u > h.max) h.max = u;
 }
 
-struct KRep { uint8_t d[8]; int64_t t; };                          // snapshots de teclado: sin fusion (un toque rapido no se pierde)
-struct RRep { uint8_t btn; int32_t x, y, w, p; int64_t t; };       // raton relativo: se fusiona con la cola si los botones son los mismos
-struct ARep { uint8_t btn; int16_t x, y; int32_t w, p; int64_t t; };  // absoluto: gana la ultima posicion
+struct KRep { uint8_t d[8]; int64_t t; uint32_t q; };                          // snapshots de teclado: sin fusion (un toque rapido no se pierde)
+struct RRep { uint8_t btn; int32_t x, y, w, p; int64_t t; uint32_t q; };       // raton relativo: se fusiona con la cola si los botones son los mismos
+struct ARep { uint8_t btn; int16_t x, y; int32_t w, p; int64_t t; uint32_t q; };  // absoluto: gana la ultima posicion
 template <class T, int N> struct Ring {
   T a[N]; uint8_t h = 0, n = 0;
   bool empty() const { return n == 0; }
@@ -70,6 +76,7 @@ template <class T, int N> struct Ring {
 Ring<KRep, 32> kq;
 Ring<RRep, 16> rq;
 Ring<ARep, 16> aq;
+uint32_t g_seq = 0;   // orden de llegada entre las tres colas: `mover y clic` o `ctrl+clic` salen en el orden pedido
 
 bool isBoot() { return g && tud_hid_n_get_protocol(0) == HID_PROTOCOL_BOOT; }
 bool canSend() { return g && tud_mounted() && !tud_suspended(); }
@@ -89,24 +96,28 @@ bool submit(uint8_t id, const void* d, uint16_t n, int64_t t) {
   return ok;
 }
 
-// Envia como mucho UN informe (el endpoint solo admite uno en vuelo). Prioridad: teclado > relativo > absoluto.
+// Envia como mucho UN informe (el endpoint solo admite uno en vuelo), por orden de llegada entre las tres colas.
 void drain() {
   if (!canSend() || !tud_hid_n_ready(0)) return;
-  if (!kq.empty()) { if (submit(RID_KBD, kq.head().d, 8, kq.head().t)) kq.pop(); return; }
-  if (!rq.empty()) {
+  auto before = [](uint32_t a, uint32_t b) { return (int32_t)(a - b) < 0; };
+  bool k = !kq.empty(), r = !rq.empty(), a = !aq.empty();
+  if (k && ((r && before(rq.head().q, kq.head().q)) || (a && before(aq.head().q, kq.head().q)))) k = false;
+  if (r && a && before(aq.head().q, rq.head().q)) r = false;
+  if (k) { if (submit(RID_KBD, kq.head().d, 8, kq.head().t)) kq.pop(); return; }
+  if (r) {
     RRep& e = rq.head();
-    hid_mouse_report_t r{}; r.buttons = e.btn; r.x = cl8(e.x); r.y = cl8(e.y); r.wheel = cl8(e.w); r.pan = cl8(e.p);
-    if (!submit(RID_REL, &r, sizeof r, e.t)) return;
-    e.x -= r.x; e.y -= r.y; e.w -= r.wheel; e.p -= r.pan;
+    hid_mouse_report_t m{}; m.buttons = e.btn; m.x = cl8(e.x); m.y = cl8(e.y); m.wheel = cl8(e.w); m.pan = cl8(e.p);
+    if (!submit(RID_REL, &m, sizeof m, e.t)) return;
+    e.x -= m.x; e.y -= m.y; e.w -= m.wheel; e.p -= m.pan;
     if (!e.x && !e.y && !e.w && !e.p) rq.pop();
     return;
   }
-  if (!aq.empty()) {
+  if (a) {
     ARep& e = aq.head();
-    hid_abs_mouse_report_t r{}; r.buttons = e.btn; r.x = e.x; r.y = e.y; r.wheel = cl8(e.w); r.pan = cl8(e.p);
-    if (!r.x && !r.y && !r.buttons && !r.wheel) r.x = 1;  // Windows descarta un informe absoluto todo a cero
-    if (!submit(RID_ABS, &r, sizeof r, e.t)) return;
-    e.w -= r.wheel; e.p -= r.pan;
+    hid_abs_mouse_report_t m{}; m.buttons = e.btn; m.x = e.x; m.y = e.y; m.wheel = cl8(e.w); m.pan = cl8(e.p);
+    if (!m.x && !m.y && !m.buttons && !m.wheel) m.x = 1;  // Windows descarta un informe absoluto todo a cero
+    if (!submit(RID_ABS, &m, sizeof m, e.t)) return;
+    e.w -= m.wheel; e.p -= m.pan;
     if (!e.w && !e.p) aq.pop();
   }
 }
@@ -121,14 +132,24 @@ Res gate() {
 
 int64_t stamp() { int64_t t = g_rx; return t ? t : esp_timer_get_time(); }
 
+// Espera acotada a que `q` tenga hueco. Una escritura BLE trae hasta 80 teclas y la cola admite 32: antes, las que no
+// cabian se perdian (`err busy`). El host recoge un informe por ms, asi que lo normal es esperar pocos ms; si en 500 ms
+// no ha recogido ninguno (dormido, colgado), se devuelve BUSY como antes. Solo desde la tarea de envio.
+constexpr uint32_t ROOM_MS = 500;
+template <class Q> bool waitRoom(Q& q) {
+  uint32_t t0 = millis();
+  while (q.full() && canSend() && millis() - t0 < ROOM_MS) { drain(); if (q.full()) ulTaskNotifyTake(pdFALSE, 1); }
+  return !q.full();
+}
+
 Res kbdPush() {
   Res r = gate(); if (r != H_OK) return r;
-  if (kq.full()) {  // cola llena: el ultimo pendiente pasa a ser el estado actual. Se pierde un toque intermedio (BUSY
+  if (kq.full() && !waitRoom(kq)) {  // cola llena: el ultimo pendiente pasa a ser el estado actual. Se pierde un toque intermedio (BUSY
                     // avisa al cliente), pero el host acaba viendo el estado real: una suelta no se queda sin enviar.
     KRep& e = kq.tail(); e.d[0] = kMods; memcpy(e.d + 2, kKeys, 6);
     st.failed++; drain(); return H_BUSY;
   }
-  KRep& e = kq.push(); memset(e.d, 0, 8); e.d[0] = kMods; memcpy(e.d + 2, kKeys, 6); e.t = stamp();
+  KRep& e = kq.push(); memset(e.d, 0, 8); e.d[0] = kMods; memcpy(e.d + 2, kKeys, 6); e.t = stamp(); e.q = g_seq++;
   drain();
   return H_OK;
 }
@@ -136,13 +157,14 @@ Res kbdPush() {
 Res relPush(int32_t x, int32_t y, int32_t w, int32_t p, bool btnChange) {
   if (isBoot()) { st.bootDropped++; return H_BOOT; }  // en boot protocol el ID se quita y el host lo leeria como teclado
   Res r = gate(); if (r != H_OK) return r;
-  if (!btnChange && !rq.empty() && rq.tail().btn == relBtn) {  // fusion: sumar deltas pendientes
+  if (btnChange && rq.full()) waitRoom(rq);
+  if (!btnChange && !rq.empty() && rq.tail().btn == relBtn && (rq.tail().q == g_seq - 1 || rq.full())) {  // fusion: sumar deltas, sin adelantar a lo encolado despues
     RRep& t = rq.tail(); t.x += x; t.y += y; t.w += w; t.p += p;
   } else if (rq.full()) {
     if (btnChange) { st.failed++; return H_BUSY; }
     RRep& t = rq.tail(); t.x += x; t.y += y; t.w += w; t.p += p;
   } else {
-    RRep& t = rq.push(); t = {relBtn, x, y, w, p, stamp()};
+    RRep& t = rq.push(); t = {relBtn, x, y, w, p, stamp(), g_seq++};
   }
   drain();
   return H_OK;
@@ -152,13 +174,14 @@ Res absPush(int16_t x, int16_t y, int32_t w, int32_t p, bool btnChange) {
   if (isBoot()) { st.bootDropped++; return H_BOOT; }
   Res r = gate(); if (r != H_OK) return r;
   absX = x; absY = y;
-  if (!btnChange && !aq.empty() && aq.tail().btn == absBtn) {  // ultima posicion gana
+  if (btnChange && aq.full()) waitRoom(aq);
+  if (!btnChange && !aq.empty() && aq.tail().btn == absBtn && (aq.tail().q == g_seq - 1 || aq.full())) {  // ultima posicion gana
     ARep& t = aq.tail(); t.x = x; t.y = y; t.w += w; t.p += p;
   } else if (aq.full()) {
     if (btnChange) { st.failed++; return H_BUSY; }
     ARep& t = aq.tail(); t.x = x; t.y = y; t.w += w; t.p += p;
   } else {
-    ARep& t = aq.push(); t = {absBtn, x, y, w, p, stamp()};
+    ARep& t = aq.push(); t = {absBtn, x, y, w, p, stamp(), g_seq++};
   }
   drain();
   return H_OK;
@@ -270,11 +293,23 @@ void releaseAllNow() {
   memset(kKeys, 0, 6); kMods = 0; relBtn = absBtn = 0;
   kq.clear(); rq.clear(); aq.clear();   // lo pendiente ya no es fiable: se sustituye por "todo suelto"
   if (!g || !tud_mounted()) return;
-  KRep& e = kq.push(); memset(e.d, 0, 8); e.t = esp_timer_get_time();
-  if (hadRel) { RRep& r = rq.push(); r = {0, 0, 0, 0, 0, esp_timer_get_time()}; }
-  if (hadAbs) { ARep& a = aq.push(); a = {0, absX, absY, 0, 0, esp_timer_get_time()}; }
+  KRep& e = kq.push(); memset(e.d, 0, 8); e.t = esp_timer_get_time(); e.q = g_seq++;
+  if (hadRel) { RRep& r = rq.push(); r = {0, 0, 0, 0, 0, esp_timer_get_time(), g_seq++}; }
+  if (hadAbs) { ARep& a = aq.push(); a = {0, absX, absY, 0, 0, esp_timer_get_time(), g_seq++}; }
   drain();
 }
+
+void releaseAllQueued() {
+  if (!canSend()) { releaseAllNow(); return; }
+  bool hadRel = relBtn, hadAbs = absBtn;
+  memset(kKeys, 0, 6); kMods = 0; relBtn = absBtn = 0;
+  bool ok = kbdPush() == H_OK;
+  if (hadRel) ok = relPush(0, 0, 0, 0, true) != H_BUSY && ok;   // H_BOOT (BIOS): el host nunca vio el boton
+  if (hadAbs) ok = absPush(absX, absY, 0, 0, true) != H_BUSY && ok;
+  if (!ok) releaseAllNow();   // sin hueco (host parado): mejor perder lo pendiente que dejar algo pulsado
+}
+
+bool idle() { return !g || (kq.empty() && rq.empty() && aq.empty() && (!canSend() || tud_hid_n_ready(0))); }
 
 void service() { drain(); }
 

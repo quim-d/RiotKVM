@@ -27,10 +27,43 @@ pub use serial::{find_dongle_in, list_ports, PortInfo, SerialTransport, PID, VID
 pub use events::{LinkState, TEvent};
 pub use trace::Trace;
 
+/// Hasta dónde se sabe que ha llegado lo enviado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    /// El PC ha recogido por USB todos los informes (firmware 1.4.0+).
+    Host,
+    /// El dongle lo ha recibido y ejecutado; no puede asegurar que el PC lo recogiera.
+    Dongle,
+}
+
+impl Confirm {
+    pub fn name(self) -> &'static str {
+        match self {
+            Confirm::Host => "pc",
+            Confirm::Dongle => "dongle",
+        }
+    }
+    pub fn parse(s: &str) -> Confirm {
+        if s == "pc" {
+            Confirm::Host
+        } else {
+            Confirm::Dongle
+        }
+    }
+}
+
 pub trait Transport: Send {
     fn name(&self) -> &str;
     fn send(&mut self, line: &str, wait: bool) -> Result<Option<String>>;
     fn flush(&mut self) -> Result<()>;
+    /// Barrera: espera a que lo enviado haya llegado (al PC si el firmware sabe decirlo) y devuelve el primer error que
+    /// haya notificado el dongle. `flush` solo garantiza que ha salido de aquí: un `err busy` podía llegar después.
+    fn confirm(&mut self) -> Result<Confirm> {
+        self.flush()?; // serie: cada orden ya espera su `ok`
+        Ok(Confirm::Dongle)
+    }
+    /// Descripción legible de la acción en curso para el historial de quien comparte el enlace. NUNCA lleva el texto tecleado.
+    fn annotate(&mut self, _what: &str) {}
     /// Error diferido (p. ej. un ERR del dongle) sin esperar a que salga nada: para el hilo de entrada interactivo.
     fn poll_error(&mut self) -> Result<()> {
         Ok(())

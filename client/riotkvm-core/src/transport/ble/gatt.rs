@@ -29,6 +29,8 @@ pub enum Inbox {
     Flush(Sender<Result<()>>),
     /// Ping con secuencia.
     Ping(Sender<Result<std::time::Duration>>),
+    /// Barrera: responde cuando todo lo anterior ha llegado (al PC o, con firmware viejo, al dongle).
+    Sync(Sender<Result<crate::transport::Confirm>>),
     /// Notificación EVT cruda del dongle.
     Evt(Vec<u8>),
     /// El enlace se perdió (desconexión, error de escritura).

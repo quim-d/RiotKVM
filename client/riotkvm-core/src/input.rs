@@ -8,7 +8,7 @@ use crate::error::{usage, Error, Result};
 use crate::keys::{mods_to_usages, parse_combo};
 use crate::layouts::{get_layout, Layout};
 use crate::protocol as P;
-use crate::transport::Transport;
+use crate::transport::{Confirm, Transport};
 use std::time::Duration;
 
 pub fn button_mask(name: &str) -> Result<u8> {
@@ -39,6 +39,33 @@ pub fn parse_screen(text: &str) -> Result<(i64, i64)> {
     Ok((w.trim().parse().map_err(|_| bad())?, h.trim().parse().map_err(|_| bad())?))
 }
 
+/// Pausa entre caracteres por defecto (CLI, macros, MCP). Con 0 algunos programas pierden letras aunque el dongle las
+/// entregue todas: campos de contraseña, instaladores y consolas lentas.
+pub const DEFAULT_DELAY: f64 = 0.04;
+/// Tope de cualquier pausa o espera pedida por el usuario (s).
+pub const MAX_SECS: f64 = 86_400.0;
+/// Caracteres entre confirmaciones: si algo falla se sabe por dónde iba con este margen.
+const CONFIRM_EVERY: usize = 16;
+/// Entre mover el puntero y pulsar, y lo que dura un clic.
+const CLICK_GAP: f64 = 0.03;
+
+/// Segundos válidos: número finito entre 0 y [`MAX_SECS`].
+pub fn check_secs(v: f64, what: &str) -> Result<f64> {
+    if v.is_finite() && (0.0..=MAX_SECS).contains(&v) {
+        Ok(v)
+    } else {
+        usage(format!("{what}={v} no es un tiempo válido: segundos entre 0 y {MAX_SECS}"))
+    }
+}
+
+/// Resultado de teclear un texto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Typed {
+    /// Caracteres tecleados en esta llamada.
+    pub chars: usize,
+    pub confirm: Confirm,
+}
+
 pub struct Kvm {
     pub t: Box<dyn Transport>,
     pub layout: &'static Layout,
@@ -46,6 +73,8 @@ pub struct Kvm {
     /// Máscara de botones mantenidos (modo actual).
     pub buttons: u8,
     pub abs_pos: (i64, i64),
+    /// El puntero acaba de moverse: el próximo botón espera un poco para caer en el sitio nuevo.
+    moved: bool,
     /// `flush` tras cada acción (CLI). La GUI lo desactiva y llama a `flush()` cuando le conviene.
     pub auto_flush: bool,
 }
@@ -58,6 +87,7 @@ impl Kvm {
             sleep: Box::new(std::thread::sleep),
             buttons: 0,
             abs_pos: (P::ABS_MAX / 2, P::ABS_MAX / 2),
+            moved: false,
             auto_flush: true,
         })
     }
@@ -74,7 +104,7 @@ impl Kvm {
 
     pub fn sleep(&mut self, secs: f64) {
         if secs > 0.0 && secs.is_finite() {
-            (self.sleep)(Duration::from_secs_f64(secs));
+            (self.sleep)(Duration::from_secs_f64(secs.min(MAX_SECS)));
         }
     }
 
@@ -162,6 +192,12 @@ impl Kvm {
     }
 
     pub fn release_all(&mut self) -> Result<()> {
+        // soltar borra la cola de los firmwares anteriores a 1.4.0: antes hay que dejar salir lo pendiente
+        let before = if self.auto_flush { self.t.confirm().map(|_| ()) } else { Ok(()) };
+        self.release_now().and(before)
+    }
+
+    fn release_now(&mut self) -> Result<()> {
         self.send(Ok(P::release_all_keys()))?;
         self.send(P::buttons_rel(0))?;
         self.send(P::buttons_abs(0))?;
@@ -184,50 +220,75 @@ impl Kvm {
 
     /// Escribe `text` con el layout del destino (vía kd/ku, no con `type` del firmware).
     pub fn type_text(&mut self, text: &str, delay: f64) -> Result<()> {
-        let strokes = self.layout.text_strokes(text)?; // valida todo antes de enviar nada
-        let r = (|| -> Result<()> {
-            for (usage, mods) in strokes {
-                self.tap(usage, mods)?;
-                if delay > 0.0 {
-                    self.t.flush()?;
-                    self.sleep(delay);
-                }
-            }
-            Ok(())
-        })();
-        let f = self.t.flush();
-        r.and(f)
+        self.type_from(text, delay, 0).map(|_| ())
     }
 
-    /// `type` nativo del dongle (layout US fijo en el firmware, una línea por orden).
-    pub fn type_text_firmware(&mut self, text: &str) -> Result<()> {
-        let norm = text.replace("\r\n", "\n");
-        let mut lines: Vec<&str> = norm.split('\n').collect();
-        if lines.len() > 1 && lines.last() == Some(&"") {
-            lines.pop(); // el '\n' final termina la última línea (no añade un Enter extra)
+    /// Como `type_text`, saltando los `from` primeros caracteres (para reanudar), y confirmando por bloques. Si falla, el
+    /// error dice cuántos caracteres están confirmados: a partir de ahí no se sabe, y nunca se sigue tecleando.
+    pub fn type_from(&mut self, text: &str, delay: f64, from: usize) -> Result<Typed> {
+        let delay = check_secs(delay, "delay")?;
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let mut chars = Vec::new();
+        for ch in text.chars() {
+            chars.push(self.layout.strokes(ch)?); // valida todo antes de enviar nada
         }
-        for line in lines {
-            // el firmware admite 255 bytes por línea (con "type "): se trocea en caracteres enteros
-            let mut chunk = String::new();
-            for ch in line.chars() {
-                if chunk.len() + ch.len_utf8() > P::TYPE_CHUNK {
-                    self.send(P::type_text(&chunk))?;
-                    chunk.clear();
+        let total = chars.len();
+        if from > total {
+            return usage(format!("no se puede empezar en el carácter {from}: el texto tiene {total}"));
+        }
+        self.t.annotate(&format!("escribir {} caracteres", total - from));
+        let mut ok = from; // confirmados
+        let mut confirm = Confirm::Dongle;
+        for (i, block) in chars[from..].chunks(CONFIRM_EVERY).enumerate() {
+            let sent = (from + i * CONFIRM_EVERY + block.len()).min(total);
+            let r = (|| -> Result<Confirm> {
+                for strokes in block {
+                    for (usage, mods) in strokes {
+                        self.tap(*usage, *mods)?;
+                        if delay > 0.0 {
+                            self.t.flush()?;
+                            self.sleep(delay);
+                        }
+                    }
                 }
-                chunk.push(ch);
+                self.t.confirm()
+            })();
+            match r {
+                Ok(c) => confirm = c,
+                Err(e) => {
+                    let _ = self.release_now().and_then(|_| self.t.flush());
+                    return Err(e.with_message(format!("{}. Confirmados {ok} de {total} caracteres; de los {} siguientes no se sabe cuáles han llegado", e.message(), sent - ok)));
+                }
             }
-            if !chunk.is_empty() {
-                self.send(P::type_text(&chunk))?;
-            }
-            self.send(P::key_down(0x28))?;
-            self.send(P::key_up(0x28))?;
+            ok = sent;
         }
-        self.t.flush()
+        Ok(Typed { chars: total - from, confirm })
+    }
+
+    /// `type` nativo del dongle (layout US fijo en el firmware, una línea por orden). Solo pulsa Enter donde `text` tiene
+    /// un salto de línea. Valida antes los caracteres, igual por serie que por BLE.
+    pub fn type_text_firmware(&mut self, text: &str) -> Result<()> {
+        let norm = text.replace("\r\n", "\n").replace('\r', "\n");
+        get_layout("us")?.text_strokes(&norm)?;
+        self.t.annotate(&format!("escribir {} caracteres (type del firmware)", norm.chars().count()));
+        for (i, line) in norm.split('\n').enumerate() {
+            if i > 0 {
+                self.send(P::key_down(0x28))?;
+                self.send(P::key_up(0x28))?;
+            }
+            // el firmware admite 255 bytes por línea (con "type "); tras validar, todo es ASCII
+            for chunk in line.as_bytes().chunks(P::TYPE_CHUNK) {
+                self.send(P::type_text(std::str::from_utf8(chunk).unwrap_or_default()))?;
+            }
+        }
+        self.t.confirm().map(|_| ())
     }
 
     /// Pulsa y suelta una combinación (`ctrl+alt+del`). Libera siempre al acabar.
     pub fn press(&mut self, combo: &str, hold: f64) -> Result<()> {
+        let hold = check_secs(hold, "hold")?;
         let keys = parse_combo(combo, self.layout)?;
+        self.t.annotate(&if combo.chars().count() > 1 { format!("tecla {combo}") } else { "una tecla suelta".into() });
         let mut downs: Vec<u16> = Vec::new();
         let r = (|| -> Result<()> {
             for (usage, mods) in keys {
@@ -254,6 +315,7 @@ impl Kvm {
     }
 
     pub fn key_down_name(&mut self, combo: &str) -> Result<()> {
+        self.t.annotate(&if combo.chars().count() > 1 { format!("mantener {combo}") } else { "mantener una tecla".into() });
         for (usage, mods) in parse_combo(combo, self.layout)? {
             for m in mods_to_usages(mods) {
                 self.send(P::key_down(m as i64))?;
@@ -289,6 +351,7 @@ impl Kvm {
 
     pub fn move_abs(&mut self, x: i64, y: i64) -> Result<()> {
         self.send(P::mouse_abs(x, y, 0))?;
+        self.moved = true;
         self.abs_pos = (x, y);
         self.done()
     }
@@ -299,6 +362,12 @@ impl Kvm {
     }
 
     fn set_buttons(&mut self, mask: u8, relative: bool) -> Result<()> {
+        // El firmware anterior a 1.4.0 da prioridad al ratón relativo: un botón enviado justo tras mover podía pulsarse en
+        // el sitio VIEJO. La GUI (sin auto_flush) no espera: allí la persona ve dónde está el puntero.
+        if std::mem::take(&mut self.moved) && self.auto_flush {
+            self.t.flush()?;
+            self.sleep(CLICK_GAP);
+        }
         self.buttons = mask;
         self.send(if relative { P::buttons_rel(mask as i64) } else { P::buttons_abs(mask as i64) })
     }
@@ -315,9 +384,15 @@ impl Kvm {
 
     pub fn click(&mut self, name: &str, count: i64, relative: bool, interval: f64) -> Result<()> {
         let mask = button_mask(name)?;
+        let interval = check_secs(interval, "interval")?;
+        self.t.annotate(&format!("clic {name}{}", if count > 1 { format!(" x{count}") } else { String::new() }));
         let r = (|| -> Result<()> {
             for i in 0..count {
                 self.set_buttons(self.buttons | mask, relative)?;
+                if self.auto_flush {
+                    self.t.flush()?;
+                    self.sleep(CLICK_GAP);
+                }
                 self.set_buttons(self.buttons & !mask, relative)?;
                 if interval > 0.0 && i < count - 1 {
                     self.t.flush()?;
@@ -332,6 +407,7 @@ impl Kvm {
 
     /// Rueda: positivo = arriba. Trocea en pasos de ±127.
     pub fn scroll(&mut self, amount: i64, relative: bool) -> Result<()> {
+        self.t.annotate(&format!("rueda {amount}"));
         let mut amount = amount;
         while amount != 0 {
             let s = amount.clamp(-127, 127);

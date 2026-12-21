@@ -8,8 +8,9 @@
 
 use crate::error::{Error, Result};
 use crate::input::{Kvm, MouseCoalescer};
-use crate::transport::{LinkState, TEvent, Transport};
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::hub::Control;
+use crate::transport::{Confirm, LinkState, TEvent, Transport};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -47,7 +48,54 @@ pub enum Cmd {
     /// y `DeviceError` con [`crate::name::UNSUPPORTED`]. Sin enlace se descarta (la GUI solo lo ofrece conectada).
     SetName(String),
     ReleaseAll,
+    /// Comparte la sesión con agentes: a partir de aquí la entrada de la persona les quita el control.
+    Share(Arc<Control>),
+    /// Orden de un agente conectado por el socket local.
+    Agent(AgentCmd),
     Quit,
+}
+
+/// Orden de un agente. Si `epoch` ya no es la vigente (la persona ha tomado el control) se descarta.
+#[derive(Debug, Clone)]
+pub struct AgentCmd {
+    pub epoch: (Arc<AtomicU64>, u64),
+    pub op: AgentOp,
+}
+
+#[derive(Debug, Clone)]
+pub enum AgentOp {
+    /// Sin espera: el error sale en el siguiente `Flush`/`Confirm`.
+    Send(String),
+    Ask(String, Sender<Result<String>>),
+    Flush(Sender<Result<()>>),
+    Confirm(Sender<Result<Confirm>>),
+    Ping(Sender<Result<Duration>>),
+    /// El agente se ha ido con algo pulsado.
+    Release,
+}
+
+impl AgentOp {
+    /// Contesta con un error (`Send` y `Release` no tienen a quién).
+    fn refuse(self, e: Error) {
+        match self {
+            AgentOp::Ask(_, r) => drop(r.send(Err(e))),
+            AgentOp::Flush(r) => drop(r.send(Err(e))),
+            AgentOp::Confirm(r) => drop(r.send(Err(e))),
+            AgentOp::Ping(r) => drop(r.send(Err(e))),
+            AgentOp::Send(_) | AgentOp::Release => {}
+        }
+    }
+}
+
+impl Cmd {
+    /// ¿Es entrada de la persona? (soltar teclas no cuenta: la ventana lo hace sola al perder el foco)
+    fn is_human(&self) -> bool {
+        match self {
+            Cmd::Key { down, .. } | Cmd::Button { down, .. } => *down,
+            Cmd::MouseAbs { .. } | Cmd::MouseRel { .. } | Cmd::Wheel { .. } | Cmd::Combo(_) | Cmd::Keys(_) | Cmd::Repeat { .. } | Cmd::Paste(_) | Cmd::Type(_) => true,
+            _ => false,
+        }
+    }
 }
 
 /// Trabajo de tecleo de texto. El contenido NUNCA se muestra en `Debug` ni en logs (puede llevar contraseñas).
@@ -262,7 +310,7 @@ fn apply(k: &mut Kvm, co: &mut MouseCoalescer, c: Cmd, opts: SessionOpts) -> Res
         Cmd::Repeat { .. } | Cmd::Paste(_) => Ok(()), // los trata `run` (necesitan eventos y cancelación)
         Cmd::Type(s) => k.type_text(&s, 0.0),
         Cmd::ReleaseAll => k.release_all(),
-        Cmd::SetOpts(_) | Cmd::SetLed(_) | Cmd::SetName(_) | Cmd::Quit | Cmd::MouseAbs { .. } | Cmd::MouseRel { .. } => Ok(()), // los trata `run`
+        Cmd::Share(_) | Cmd::Agent(_) | Cmd::SetOpts(_) | Cmd::SetLed(_) | Cmd::SetName(_) | Cmd::Quit | Cmd::MouseAbs { .. } | Cmd::MouseRel { .. } => Ok(()), // los trata `run`
     }
 }
 
@@ -423,6 +471,9 @@ fn paste_run(k: &mut Kvm, job: PasteJob, cancel: &AtomicBool, emit: &dyn Fn(Even
             }
         }
     }
+    if failure.is_none() && !cancelled {
+        failure = k.t.confirm().err().map(|e| e.message().to_string());
+    }
     let _ = k.release_all();
     let _ = k.flush();
     let mut summary = format!("{} caracteres en {:.1} s", job.text.chars().count(), t0.elapsed().as_secs_f64());
@@ -452,6 +503,69 @@ fn status_event(line: &str) -> Option<Event> {
     })
 }
 
+/// Sin enlace: al agente se le dice (lo que envió sin esperar no puede darse por hecho).
+fn refuse_agent(batch: Vec<Cmd>, err: &mut Option<Error>, active: &mut bool) {
+    for c in batch {
+        if let Cmd::Agent(a) = c {
+            if let AgentOp::Send(_) = a.op {
+                *active = true;
+                err.get_or_insert(Error::Transport("sin enlace con el dongle".into()));
+            } else if !matches!(a.op, AgentOp::Release) {
+                *active = false;
+                a.op.refuse(err.take().unwrap_or_else(|| Error::Transport("sin enlace con el dongle".into())));
+            }
+        }
+    }
+}
+
+/// Orden de un agente sobre el enlace de la sesión. `err`: primer error de sus envíos sin espera.
+fn agent_run(k: &mut Kvm, c: AgentCmd, err: &mut Option<Error>, active: &mut bool) {
+    let stale = c.epoch.0.load(Ordering::SeqCst) != c.epoch.1;
+    let lost = || Error::Paused("la persona ha tomado el control en la ventana de RiotKVM: lo pendiente se ha descartado".into());
+    match c.op {
+        AgentOp::Send(line) => {
+            *active = true;
+            if stale {
+                err.get_or_insert(lost());
+            } else if err.is_none() {
+                if let Err(e) = k.t.send(&line, false) {
+                    *err = Some(e);
+                }
+            }
+        }
+        AgentOp::Ask(line, r) => {
+            let res = match err.take() {
+                Some(e) => Err(e),
+                None if stale => Err(lost()),
+                None => k.t.send(&line, true).map(|v| v.unwrap_or_default()),
+            };
+            let _ = r.send(res);
+        }
+        // lo ya enviado se confirma aunque acabe de perder el control
+        AgentOp::Flush(r) => {
+            let res = k.t.flush();
+            *active = false;
+            let _ = r.send(err.take().map_or(res, Err));
+        }
+        AgentOp::Confirm(r) => {
+            let res = k.t.confirm();
+            *active = false;
+            let _ = r.send(err.take().map_or(res, Err));
+        }
+        AgentOp::Ping(r) => {
+            let _ = r.send(k.t.ping());
+        }
+        AgentOp::Release => {
+            *err = None;
+            *active = false;
+            // si la persona ya manda, lo del agente se soltó al quitarle el control
+            if !stale {
+                let _ = k.t.confirm().and_then(|_| k.t.send("kall", false));
+            }
+        }
+    }
+}
+
 fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(Event), cancel: &AtomicBool, mut opts: SessionOpts) {
     let mut kvm: Option<Kvm> = None;
     let mut co = MouseCoalescer::default();
@@ -462,6 +576,9 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
     let mut attempt = 0u32;
     let mut need_status = true;
     let mut led: Option<crate::Led> = None; // lo elegido en esta sesión (se reenvía al reconectar)
+    let mut share: Option<Arc<Control>> = None;
+    let mut agent_err: Option<Error> = None; // de los envíos sin espera del agente, hasta que lo pregunte
+    let mut agent_active = false; // hay envíos del agente sin confirmar
     let mut need_led = true; // leer la luz (y reenviar `led`) tras (re)conectar
 
     loop {
@@ -518,7 +635,20 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
         if let Some(l) = batch.iter().rev().find_map(|c| if let Cmd::SetLed(l) = c { Some(*l) } else { None }) {
             led = Some(l);
         }
+        for c in &batch {
+            if let Cmd::Share(s) = c {
+                share = Some(s.clone());
+            }
+        }
         let mut failure: Option<Error> = None;
+        if let Some(s) = &share {
+            // la persona manda: su primera tecla deja sin efecto lo que el agente tenga en cola y suelta lo que pulsara
+            if batch.iter().any(Cmd::is_human) && s.human_input() {
+                if let Some(k) = kvm.as_mut() {
+                    let _ = k.release_all();
+                }
+            }
+        }
         if let Some(k) = kvm.as_mut() {
             let healing = k.t.self_healing();
             let up = k.t.link_state().map(|s| s.is_connected()).unwrap_or(true);
@@ -544,6 +674,12 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
                         continue;
                     }
                     let r = match c {
+                        Cmd::Share(_) => Ok(()),
+                        Cmd::Agent(a) => {
+                            let r = co.flush_into(k);
+                            agent_run(k, a, &mut agent_err, &mut agent_active);
+                            r
+                        }
                         Cmd::Paste(job) => co.flush_into(k).and_then(|_| paste_run(k, job, cancel, emit)),
                         Cmd::Keys(s) | Cmd::Combo(s) => co.flush_into(k).and_then(|_| keys_run(k, &s, emit)),
                         Cmd::Repeat { combo, interval_ms, secs } => co.flush_into(k).and_then(|_| repeat_run(k, &combo, interval_ms, secs, cancel, emit)),
@@ -563,11 +699,15 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
                 }
                 if failure.is_none() {
                     if let Err(e) = co.flush_into(k).and_then(|_| if healing { k.t.poll_error() } else { k.flush() }) {
+                        if agent_active {
+                            agent_err.get_or_insert(e.clone());
+                        }
                         report(e, &mut failure, &mut last_dev_err);
                     }
                 }
             } else {
                 co = MouseCoalescer::default(); // enlace caído: la entrada no se acumula
+                refuse_agent(batch, &mut agent_err, &mut agent_active);
             }
             for ev in k.t.poll_events() {
                 match ev {
@@ -635,6 +775,7 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
         } else {
             // sin conexión la entrada se descarta (no se acumula para reproducirla luego)
             co = MouseCoalescer::default();
+            refuse_agent(batch, &mut agent_err, &mut agent_active);
         }
         if let Some(o) = last_opts {
             opts = o;
