@@ -13,6 +13,18 @@ use std::time::{Duration, Instant};
 
 pub const VID: u16 = 0x1209;
 pub const PID: u16 = 0x0001;
+/// PID según el modo USB del dongle: C, A y B.
+pub const PIDS: [u16; 3] = [PID, 0x0010, 0x0011];
+
+fn is_dongle_id(vid: Option<u16>, pid: Option<u16>) -> bool {
+    vid == Some(VID) && pid.is_some_and(|p| PIDS.contains(&p))
+}
+
+/// macOS publica cada puerto dos veces: `/dev/cu.X` y `/dev/tty.X` (este espera portadora al abrir). Solo vale el primero;
+/// contar los dos hacía creer que había «varios dongles».
+fn is_twin(port: &str, all: &[String]) -> bool {
+    port.strip_prefix("/dev/tty.").is_some_and(|n| all.iter().any(|p| p.strip_prefix("/dev/cu.") == Some(n)))
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PortInfo {
@@ -26,8 +38,10 @@ pub struct PortInfo {
 
 pub fn list_ports() -> Vec<PortInfo> {
     let ports = serialport::available_ports().unwrap_or_default();
+    let names: Vec<String> = ports.iter().map(|p| p.port_name.clone()).collect();
     ports
         .into_iter()
+        .filter(|p| !is_twin(&p.port_name, &names))
         .map(|p| {
             use serialport::SerialPortType::*;
             let (vid, pid, description, serial_number) = match p.port_type {
@@ -47,7 +61,7 @@ pub fn list_ports() -> Vec<PortInfo> {
                 Unknown => (None, None, "n/a".into(), None),
             };
             PortInfo {
-                is_dongle: vid == Some(VID) && pid == Some(PID),
+                is_dongle: is_dongle_id(vid, pid),
                 port: p.port_name,
                 vid,
                 pid,
@@ -118,5 +132,21 @@ impl SerialTransport {
         let _ = p.clear(serialport::ClearBuffer::Input);
         let link = SerialLink { port: p, write_deadline: Duration::from_secs(1) };
         Ok(IoTransport::new(Box::new(link), IoConfig { name, ..IoConfig::default() }))
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    #[test]
+    fn un_puerto_de_macos_no_cuenta_dos_veces_y_valen_los_tres_modos() {
+        let all: Vec<String> = ["/dev/cu.usbmodem1", "/dev/tty.usbmodem1", "/dev/tty.solo", "/dev/ttyACM0"].map(String::from).into();
+        let left: Vec<&String> = all.iter().filter(|p| !is_twin(p, &all)).collect();
+        assert_eq!(left, ["/dev/cu.usbmodem1", "/dev/tty.solo", "/dev/ttyACM0"]);
+        for pid in PIDS {
+            assert!(is_dongle_id(Some(VID), Some(pid)));
+        }
+        assert!(!is_dongle_id(Some(VID), Some(2)) && !is_dongle_id(Some(0x303A), Some(PID)));
     }
 }
