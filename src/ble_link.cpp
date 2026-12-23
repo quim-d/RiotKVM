@@ -48,9 +48,15 @@ volatile uint32_t g_connAt = 0, g_updAt = 0, g_updTries = 0, g_updEvents = 0;
 struct Hv { uint32_t ms; uint16_t itvl; uint8_t st; }; Hv hist[8]; volatile uint8_t histN = 0;   // historial de cambios de intervalo
 volatile bool g_slowAdv = true;            // anuncio lento mientras hay cliente (menos competencia con los eventos de conexion)
 volatile uint16_t g_wantItvl = 6, g_wantMax = 6;          // 6 x 1,25 = 7,5 ms
-void requestParams(uint16_t h) {   // min=max=7,5 ms, latencia 0, timeout 4 s
+// macOS solo acepta intervalos de 15 ms o mas: rechaza 7,5 ms y deja el enlace en 30 ms (~15 ordenes/s con escritura con
+// respuesta). Tras FALLBACK_TRIES rechazos se pide 15 ms, que macOS concede; Windows suele conceder 7,5 ms antes.
+constexpr uint16_t FALLBACK_ITVL = 12;   // 12 x 1,25 = 15 ms
+constexpr uint32_t FALLBACK_TRIES = 4;
+uint16_t wantMax() { return (g_updTries >= FALLBACK_TRIES && g_wantMax < FALLBACK_ITVL) ? FALLBACK_ITVL : g_wantMax; }
+uint16_t wantMin() { return (g_updTries >= FALLBACK_TRIES && g_wantMax < FALLBACK_ITVL) ? FALLBACK_ITVL : g_wantItvl; }
+void requestParams(uint16_t h) {   // 7,5 ms (o 15 ms si el host lo rechaza), latencia 0, timeout 4 s
   struct ble_gap_upd_params up = {};
-  up.itvl_min = g_wantItvl; up.itvl_max = g_wantMax; up.latency = 0; up.supervision_timeout = 400;
+  up.itvl_min = wantMin(); up.itvl_max = wantMax(); up.latency = 0; up.supervision_timeout = 400;
   up.min_ce_len = 0; up.max_ce_len = 0;
   g_updRc = ble_gap_update_params(h, &up); g_updAt = millis(); g_updTries++;
 }
@@ -275,7 +281,7 @@ int gapEvent(struct ble_gap_event* ev, void*) {
     case BLE_GAP_EVENT_SUBSCRIBE:
       if (ev->subscribe.attr_handle == evtHandle && ev->subscribe.conn_handle == cur) {
         subscribed = ev->subscribe.cur_notify; stateForce = true; if (loopT) xTaskNotifyGive(loopT);
-        if (g_itvl > g_wantMax) requestParams(cur);
+        if (g_itvl > wantMax()) requestParams(cur);
       }
       break;
     case BLE_GAP_EVENT_CONN_UPDATE:
@@ -377,7 +383,7 @@ static void beginImpl() {
 
 void service() {
   if (!q) return;
-  if (cur != NONE && g_itvl > g_wantMax) {   // Windows concede 7,5 ms a ratos y rechaza (HCI 59) o revierte: insistir pronto y luego mas espaciado
+  if (cur != NONE && g_itvl > wantMax()) {   // Windows concede 7,5 ms a ratos y rechaza (HCI 59) o revierte: insistir pronto y luego mas espaciado
     uint32_t now = millis(), gap = g_updTries < 3 ? 200 : g_updTries < 10 ? 500 : 10000;
     if (now - g_updAt >= gap) { requestParams(cur); readConn(cur); }
   }

@@ -7,7 +7,7 @@
 // asi que 1.0.0 seria indistinguible de ellos para el comprobador de versiones.
 #define RIOTKVM_FW_MAJOR 1
 #define RIOTKVM_FW_MINOR 4
-#define RIOTKVM_FW_PATCH 0
+#define RIOTKVM_FW_PATCH 1
 
 // Version del contrato BLE de docs/PROTOCOL.md. Solo sube con un cambio incompatible (el cliente rechaza otra).
 #define RIOTKVM_BLE_PROTO 1

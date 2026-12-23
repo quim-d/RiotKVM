@@ -29,11 +29,9 @@ public:
     memcpy(dst + sizeof(kbdDesc), relDesc, sizeof(relDesc));
     uint8_t* a = dst + sizeof(kbdDesc) + sizeof(relDesc);
     memcpy(a, absDesc, sizeof(absDesc));
-    // El raton absoluto se declara como Pointer (0x01) y no como Mouse (0x02). Linux agrupa las colecciones con el mismo
-    // uso de aplicacion en UN dispositivo de entrada: con dos "Mouse", los botones del absoluto se repetian y acababan en
-    // otros codigos (el clic no llegaba a las ventanas). Con usos distintos crea dos dispositivos, cada uno con su
-    // BTN_LEFT, como la tableta USB de QEMU. Windows (mouhid) y macOS aceptan los dos usos.
-    if (a[2] == 0x09 && a[3] == HID_USAGE_DESKTOP_MOUSE) a[3] = HID_USAGE_DESKTOP_POINTER;
+    // El raton absoluto sigue declarado como Mouse (0x02). En 1.4.0 se declaro como Pointer (0x01) para Linux, pero macOS
+    // ignora un Pointer absoluto: el puntero dejaba de moverse. En Linux los clics salen por el raton relativo (cliente).
+    (void)a;
     return sizeof(kbdDesc) + sizeof(relDesc) + sizeof(absDesc);
   }
   void _onOutput(uint8_t id, const uint8_t* b, uint16_t len) override {  // contexto usbd: solo guardar
