@@ -5,6 +5,7 @@
 //! Backends: `nokhwa` (Media Foundation / V4L2 / AVFoundation, en proceso), `ffmpeg` (tubería
 //! rawvideo con `-fflags nobuffer -flags low_delay`) y un patrón de prueba generado.
 
+pub mod bars;
 pub mod ffmpeg;
 #[cfg(feature = "nokhwa-backend")]
 #[cfg(target_os = "linux")]

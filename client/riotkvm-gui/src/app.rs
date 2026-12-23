@@ -158,6 +158,10 @@ pub struct App {
     opts: Options,
     tex: Option<TextureHandle>,
     vsize: (u32, u32),
+    /// Zona del vídeo con imagen (sin franjas negras): el ratón absoluto se reparte sobre ella.
+    area: riotkvm_video::bars::Area,
+    /// Última zona detectada y cuándo: se adopta cuando sale igual dos veces seguidas.
+    area_seen: (Option<riotkvm_video::bars::Area>, Instant),
     mode: MouseMode,
     captured: bool,
     hook_ok: bool,
@@ -275,6 +279,8 @@ impl App {
             opts,
             tex: None,
             vsize: (0, 0),
+            area: [0, 0, 0, 0],
+            area_seen: (None, Instant::now()),
             mode,
             captured: false,
             hook_ok,
@@ -626,6 +632,18 @@ impl App {
     fn upload_video(&mut self, ctx: &egui::Context) {
         let Some(f) = self.video.latest.take() else { return };
         let Frame { w, h, rgba, arrived, decode, .. } = f;
+        if (w, h) != self.vsize {
+            self.area = [0, 0, w, h];
+            self.area_seen = (None, Instant::now());
+        }
+        if self.area_seen.1.elapsed() >= Duration::from_millis(500) {
+            let a = riotkvm_video::bars::active_area(w, h, &rgba);
+            if self.area_seen.0 == Some(a) && a != self.area {
+                dlog!("zona con imagen del vídeo: {a:?} de {w}x{h}");
+                self.area = a;
+            }
+            self.area_seen = (Some(a), Instant::now());
+        }
         // RGBA -> Color32 SIN copia (mismo búfer: alineación 1 y longitud múltiplo de 4); con alfa 255 premultiplicado =
         // sin premultiplicar. Solo si el búfer no encaja (no debería) se copia.
         let pixels: Vec<Color32> = bytemuck::allocation::try_cast_vec(rgba).unwrap_or_else(|(_, v)| bytemuck::pod_collect_to_vec(&v));
@@ -661,7 +679,7 @@ impl App {
 
     /// Posición en pantalla -> coordenadas absolutas 0..32767 según la resolución mostrada.
     fn abs_at(&self, pos: Pos2, img: Rect) -> (i64, i64) {
-        map_abs(pos, img, self.vsize)
+        map_abs(pos, img, self.vsize, self.area)
     }
 
     fn handle_input(&mut self, ctx: &egui::Context, img: Rect, hovered_video: bool, clicked_video: bool) {
@@ -824,11 +842,14 @@ impl App {
 }
 
 /// Posición del puntero sobre el rectángulo del vídeo -> 0..32767 (resolución `vsize`; si aún no hay vídeo, la del rectángulo).
-pub fn map_abs(pos: Pos2, img: Rect, vsize: (u32, u32)) -> (i64, i64) {
+/// `area`: zona del cuadro con imagen (sin franjas negras); el 0..32767 se reparte solo sobre ella.
+pub fn map_abs(pos: Pos2, img: Rect, vsize: (u32, u32), area: riotkvm_video::bars::Area) -> (i64, i64) {
     let (vw, vh) = if vsize.0 > 1 { (vsize.0 as i64, vsize.1 as i64) } else { (img.width() as i64, img.height() as i64) };
     let px = (pos.x - img.min.x) / img.width().max(1.0) * vw as f32;
     let py = (pos.y - img.min.y) / img.height().max(1.0) * vh as f32;
-    abs_from_pixels(px as f64, py as f64, vw.max(2), vh.max(2)).unwrap_or((0, 0))
+    let area = if area[2] > area[0] && area[3] > area[1] && area[2] as i64 <= vw && area[3] as i64 <= vh { area } else { [0, 0, vw as u32, vh as u32] };
+    let (x, y, aw, ah) = riotkvm_video::bars::to_area(px as f64, py as f64, area);
+    abs_from_pixels(x, y, (aw as i64).max(2), (ah as i64).max(2)).unwrap_or((0, 0))
 }
 
 fn egui_hid(key: Key) -> Option<u8> {
@@ -1283,13 +1304,18 @@ mod tests {
     fn abs_mapping_corners_and_center() {
         // vídeo 1920x1080 mostrado escalado en un rectángulo 960x540 situado en (100, 50)
         let img = Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(960.0, 540.0));
-        assert_eq!(map_abs(Pos2::new(100.0, 50.0), img, (1920, 1080)), (0, 0));
-        assert_eq!(map_abs(Pos2::new(1060.0, 590.0), img, (1920, 1080)), (32767, 32767));
-        let (cx, cy) = map_abs(Pos2::new(580.0, 320.0), img, (1920, 1080));
+        assert_eq!(map_abs(Pos2::new(100.0, 50.0), img, (1920, 1080), [0, 0, 1920, 1080]), (0, 0));
+        assert_eq!(map_abs(Pos2::new(1060.0, 590.0), img, (1920, 1080), [0, 0, 1920, 1080]), (32767, 32767));
+        let (cx, cy) = map_abs(Pos2::new(580.0, 320.0), img, (1920, 1080), [0, 0, 1920, 1080]);
         assert!((cx - 16384).abs() <= 20 && (cy - 16384).abs() <= 20, "{cx},{cy}");
         // fuera del rectángulo se satura
-        assert_eq!(map_abs(Pos2::new(0.0, 0.0), img, (1920, 1080)), (0, 0));
-        assert_eq!(map_abs(Pos2::new(5000.0, 5000.0), img, (1920, 1080)), (32767, 32767));
+        assert_eq!(map_abs(Pos2::new(0.0, 0.0), img, (1920, 1080), [0, 0, 1920, 1080]), (0, 0));
+        assert_eq!(map_abs(Pos2::new(5000.0, 5000.0), img, (1920, 1080), [0, 0, 1920, 1080]), (32767, 32767));
+        // con franjas negras a los lados (16:10 en 16:9), el borde de la imagen es el borde de la pantalla
+        let bars = [96, 0, 1824, 1080];
+        assert_eq!(map_abs(Pos2::new(100.0 + 48.0, 50.0), img, (1920, 1080), bars), (0, 0));
+        assert_eq!(map_abs(Pos2::new(1060.0 - 48.0, 590.0), img, (1920, 1080), bars), (32767, 32767));
+        assert_eq!(map_abs(Pos2::new(101.0, 50.0), img, (1920, 1080), bars).0, 0);
     }
 
     #[test]

@@ -59,13 +59,19 @@ impl Tap {
     }
 }
 
-/// Codifica un cuadro (JPEG o PNG), reducido a `max_width`.
+/// Codifica un cuadro (JPEG o PNG), sin las franjas negras de un cambio de proporción y reducido a `max_width`. Sin las
+/// franjas, los píxeles de la captura corresponden a la pantalla real del servidor, que es lo que recorre el ratón absoluto.
 pub fn encode(f: &Frame, o: &ShotOpts) -> Result<Shot> {
     let bad = |m: String| Error::Transport(format!("captura: {m}"));
     let img = RgbaImage::from_raw(f.w, f.h, f.rgba.clone()).ok_or_else(|| bad("cuadro con tamaño inconsistente".into()))?;
     let mut rgb = image::DynamicImage::ImageRgba8(img).to_rgb8();
-    if f.w > o.max_width {
-        let nh = ((f.h as f64 * o.max_width as f64 / f.w as f64).round() as u32).max(1);
+    let a = crate::bars::active_area(f.w, f.h, &f.rgba);
+    if a != [0, 0, f.w, f.h] {
+        rgb = image::imageops::crop_imm(&rgb, a[0], a[1], a[2] - a[0], a[3] - a[1]).to_image();
+    }
+    let (sw, sh) = rgb.dimensions();
+    if sw > o.max_width {
+        let nh = ((sh as f64 * o.max_width as f64 / sw as f64).round() as u32).max(1);
         rgb = image::imageops::resize(&rgb, o.max_width, nh, FilterType::Triangle);
     }
     let mut buf = std::io::Cursor::new(Vec::new());
@@ -76,7 +82,7 @@ pub fn encode(f: &Frame, o: &ShotOpts) -> Result<Shot> {
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, o.quality).encode_image(&rgb).map_err(|e| bad(e.to_string()))?;
         "image/jpeg"
     };
-    Ok(Shot { mime: mime.into(), data: buf.into_inner(), size: rgb.dimensions(), source: (f.w, f.h), seq: f.seq, age_ms: f.arrived.elapsed().as_millis() as u64, desc: String::new() })
+    Ok(Shot { mime: mime.into(), data: buf.into_inner(), size: rgb.dimensions(), source: (sw, sh), seq: f.seq, age_ms: f.arrived.elapsed().as_millis() as u64, desc: String::new() })
 }
 
 const GW: usize = 64;

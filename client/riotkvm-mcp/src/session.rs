@@ -799,11 +799,17 @@ impl Session {
             }
         };
         let desc = v.desc.clone();
+        // sin las franjas negras de un cambio de proporción: la imagen es la pantalla que recorre el ratón absoluto
+        let a = riotkvm_video::bars::active_area(frame.w, frame.h, &frame.rgba);
         let img = RgbaImage::from_raw(frame.w, frame.h, frame.rgba).ok_or("cuadro con tamaño inconsistente")?;
         // a RGB antes de reescalar: un 25 % menos de memoria y trabajo (P2)
         let mut rgb = image::DynamicImage::ImageRgba8(img).to_rgb8();
-        if frame.w > max_w {
-            let nh = ((frame.h as f64 * max_w as f64 / frame.w as f64).round() as u32).max(1);
+        if a != [0, 0, frame.w, frame.h] {
+            rgb = image::imageops::crop_imm(&rgb, a[0], a[1], a[2] - a[0], a[3] - a[1]).to_image();
+        }
+        let (fw, fh) = rgb.dimensions();
+        if fw > max_w {
+            let nh = ((fh as f64 * max_w as f64 / fw as f64).round() as u32).max(1);
             rgb = image::imageops::resize(&rgb, max_w, nh, FilterType::Triangle);
         }
         let (vw, vh) = rgb.dimensions();
@@ -819,10 +825,10 @@ impl Session {
         let data_b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
         self.attach(mime, data_b64)?;
         self.view = Some((vw, vh));
-        self.frame = Some((frame.w, frame.h));
+        self.frame = Some((fw, fh));
         Ok(json!({
             "width": vw, "height": vh,
-            "sourceWidth": frame.w, "sourceHeight": frame.h,
+            "sourceWidth": fw, "sourceHeight": fh,
             "bytes": bytes.len(), "source": desc, "seq": frame.seq, "ageMs": frame.arrived.elapsed().as_millis() as u64,
             "image": self.shots.len(),
             "note": NOTE
