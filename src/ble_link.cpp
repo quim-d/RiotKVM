@@ -49,9 +49,10 @@ struct Hv { uint32_t ms; uint16_t itvl; uint8_t st; }; Hv hist[8]; volatile uint
 volatile bool g_slowAdv = true;            // anuncio lento mientras hay cliente (menos competencia con los eventos de conexion)
 volatile uint16_t g_wantItvl = 6, g_wantMax = 6;          // 6 x 1,25 = 7,5 ms
 // macOS solo acepta intervalos de 15 ms o mas: rechaza 7,5 ms y deja el enlace en 30 ms (~15 ordenes/s con escritura con
-// respuesta). Tras FALLBACK_TRIES rechazos se pide 15 ms, que macOS concede; Windows suele conceder 7,5 ms antes.
+// respuesta). Tras FALLBACK_TRIES intentos (~4 s) se pide 15 ms, que macOS concede. Windows rechaza a veces el primero y
+// concede 7,5 ms hacia los 2 s: por eso no se cambia antes.
 constexpr uint16_t FALLBACK_ITVL = 12;   // 12 x 1,25 = 15 ms
-constexpr uint32_t FALLBACK_TRIES = 4;
+constexpr uint32_t FALLBACK_TRIES = 10;
 uint16_t wantMax() { return (g_updTries >= FALLBACK_TRIES && g_wantMax < FALLBACK_ITVL) ? FALLBACK_ITVL : g_wantMax; }
 uint16_t wantMin() { return (g_updTries >= FALLBACK_TRIES && g_wantMax < FALLBACK_ITVL) ? FALLBACK_ITVL : g_wantItvl; }
 void requestParams(uint16_t h) {   // 7,5 ms (o 15 ms si el host lo rechaza), latencia 0, timeout 4 s

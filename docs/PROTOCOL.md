@@ -133,7 +133,8 @@ Firmware 1.4.0 (no sube `proto_version`):
 - **SYNC / SYNCED**: PONG solo dice que el dongle ha leido la orden; SYNCED, que el PC ha recogido las teclas.
 - **Sin perdidas**: si la cola de informes (32) se llena, el dongle espera a que el host la vacie en vez de responder BUSY; si se llena la de escrituras BLE, retrasa la respuesta ATT y el cliente se frena solo. Con 1.3.0 o anterior el cliente debe limitarse a ~14 informes de teclado por escritura y dejar ~1,2 ms por informe.
 - **Orden de llegada** entre teclado y los dos ratones (antes el teclado y el raton relativo adelantaban al absoluto: mover y hacer clic podia pulsar en el sitio viejo).
-- El raton absoluto se declara como **Pointer** (uso 0x01/0x01) y no como segundo Mouse: Linux juntaba los dos en un dispositivo y sus botones no llegaban a las ventanas.
+- El raton absoluto se declara como Mouse. En 1.4.0 se declaro como Pointer para Linux, pero macOS lo ignora; desde 1.4.1 vuelve a Mouse y en Linux los clics salen por el raton relativo (lo hace el cliente).
+- Intervalo de conexion: el dongle pide 7,5 ms. Desde 1.4.1, si tras unos 4 s el equipo no lo ha concedido, pide 15 ms (macOS solo acepta 15 ms o mas; sin esto el enlace se quedaba en 30 ms).
 
 ## Orden de peticiones recomendado para el cliente
 1. Escanear por UUID de servicio (NO por nombre: es configurable); conectar; negociar MTU (247).
