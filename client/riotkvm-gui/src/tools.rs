@@ -8,7 +8,7 @@
 //! La cancelación es la de `riotkvm_flash::Cancel`: solo surte efecto ANTES de empezar a escribir.
 
 use crate::i18n::t;
-use crate::{theme, tf};
+use crate::{kit, theme, tf};
 use riotkvm_flash::disks::{self, Disk};
 use riotkvm_flash::flash::{self, FlashOptions, ImageKind, Installed, Outcome};
 use riotkvm_flash::release::{self, Availability, FirmwareOffer};
@@ -142,10 +142,10 @@ impl Tools {
         ui.label(t("tl.name"));
         match self.name.clone() {
             DongleName::Unknown => {
-                ui.colored_label(theme::GRIS, t("tl.name_offline"));
+                ui.colored_label(theme::tk().dim, t("tl.name_offline"));
             }
             DongleName::Unsupported => {
-                ui.colored_label(theme::GRIS, t("tl.name_old_fw"));
+                ui.colored_label(theme::tk().dim, t("tl.name_old_fw"));
             }
             DongleName::Known(cur) => {
                 ui.horizontal(|ui| {
@@ -158,7 +158,7 @@ impl Tools {
                         self.rename = v.ok();
                     }
                     if bad && !self.name_edit.trim().is_empty() {
-                        ui.colored_label(theme::AMBAR, t("tl.name_rules"));
+                        ui.colored_label(theme::warn(), t("tl.name_rules"));
                     }
                 });
             }
@@ -258,10 +258,10 @@ impl Tools {
         }
     }
 
-    /// Dibuja la ventana si está abierta.
-    pub fn show(&mut self, ctx: &egui::Context) {
+    /// Trabajo de fondo de cada cuadro (aunque el cajón esté cerrado): resultados, arrastrar un .bin, apertura por
+    /// variable de entorno (pruebas/capturas: `RIOTKVM_GUI_TOOLS=fw|sd`).
+    pub fn tick(&mut self, ctx: &egui::Context) {
         if !self.env_checked {
-            // (pruebas/capturas) RIOTKVM_GUI_TOOLS=fw|sd abre la ventana al arrancar
             self.env_checked = true;
             match riotkvm_core::config::env("GUI_TOOLS").as_deref() {
                 Some("fw") => self.open = true,
@@ -274,54 +274,58 @@ impl Tools {
             }
         }
         self.drain(ctx);
-        if !self.open {
-            return;
-        }
-        if self.installed.is_none() && !self.checking && self.job.is_none() {
-            self.refresh_fw(ctx);
-        }
         // arrastrar un .bin a la ventana lo elige como fichero propio
         if let Some(p) = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| !p.as_os_str().is_empty())) {
             self.file = p.display().to_string();
             self.source = FwSource::File;
             self.tab = Tab::Firmware;
+            self.open = true;
         }
-        let mut open = self.open;
-        egui::Window::new(t("top.tools")).id(egui::Id::unique("tools")).open(&mut open).default_width(560.0).resizable(true).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                let busy = self.job.is_some();
-                ui.add_enabled_ui(!busy, |ui| {
-                    if ui.selectable_value(&mut self.tab, Tab::Firmware, t("tl.tab_fw")).clicked() {
-                        self.result = None;
-                    }
-                    if ui.selectable_value(&mut self.tab, Tab::Sd, t("tl.tab_sd")).clicked() {
-                        self.result = None;
-                        if self.disks.is_none() {
-                            self.refresh_disks(ctx);
-                        }
-                    }
-                });
-            });
-            ui.separator();
-            // contenido con scroll que ocupa todo el alto: la ventana se puede estirar en vertical
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                match self.tab {
-                    Tab::Firmware => self.ui_firmware(ui, ctx),
-                    Tab::Sd => self.ui_sd(ui, ctx),
+    }
+
+    /// Contenido del cajón «Tools».
+    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if self.installed.is_none() && !self.checking && self.job.is_none() {
+            self.refresh_fw(ctx);
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let busy = self.job.is_some();
+            ui.add_enabled_ui(!busy, |ui| {
+                if kit::Btn::ghost(t("tl.tab_fw"), self.tab == Tab::Firmware).small().show(ui).clicked() {
+                    self.tab = Tab::Firmware;
+                    self.result = None;
                 }
-                self.ui_job(ui);
-                ui.separator();
-                crate::settings::repo_link(ui);
+                if kit::Btn::ghost(t("tl.tab_sd"), self.tab == Tab::Sd).small().show(ui).clicked() {
+                    self.tab = Tab::Sd;
+                    self.result = None;
+                    if self.disks.is_none() {
+                        self.refresh_disks(ctx);
+                    }
+                }
             });
         });
-        // no se cierra con un trabajo en marcha
-        self.open = open || self.job.is_some();
+        ui.separator();
+        egui::ScrollArea::vertical().id_salt("tools-body").auto_shrink([false, false]).show(ui, |ui| {
+            match self.tab {
+                Tab::Firmware => self.ui_firmware(ui, ctx),
+                Tab::Sd => self.ui_sd(ui, ctx),
+            }
+            self.ui_job(ui);
+            ui.separator();
+            crate::settings::repo_link(ui);
+        });
+    }
+
+    /// Hay un flasheo o una SD a medias: el cajón no se cierra solo.
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
     }
 
     fn ui_job(&mut self, ui: &mut egui::Ui) {
         if let Some(j) = &self.job {
             ui.separator();
-            ui.label(egui::RichText::new(&j.label).strong().color(theme::HUESO));
+            ui.label(egui::RichText::new(&j.label).strong().color(theme::tk().ink));
             match &j.progress {
                 Some(p) if p.total > 0 => {
                     ui.add(egui::ProgressBar::new(p.done as f32 / p.total as f32).text(format!("{} · {}", p.stage, pct(p))));
@@ -337,7 +341,7 @@ impl Tools {
                 }
             }
             if j.writing {
-                ui.colored_label(theme::AMBAR, t("tl.writing"));
+                ui.colored_label(theme::warn(), t("tl.writing"));
             } else if ui.button(t("w.cancel")).clicked() {
                 j.cancel.cancel();
             }
@@ -345,8 +349,8 @@ impl Tools {
         if let Some(r) = &self.result {
             ui.separator();
             match r {
-                Ok(m) => ui.colored_label(theme::VERDE, m),
-                Err(e) => ui.colored_label(theme::ROJO, e),
+                Ok(m) => ui.colored_label(theme::tk().ok, m),
+                Err(e) => ui.colored_label(theme::tk().err, e),
             };
         }
         if !self.log.is_empty() {
@@ -381,9 +385,9 @@ impl Tools {
             ui.label(t("tl.published"));
             match &self.avail {
                 None => ui.label(if self.checking { t("tl.querying") } else { "?" }),
-                Some(Err(e)) if e.to_string().ends_with("(404)") => ui.colored_label(theme::GRIS, t("tl.no_release")),
-                Some(Err(e)) => ui.colored_label(theme::ROJO, tf!("tl.query_failed", e)),
-                Some(Ok(Availability::None { reason, .. })) => ui.colored_label(theme::AMBAR, reason),
+                Some(Err(e)) if e.to_string().ends_with("(404)") => ui.colored_label(theme::tk().dim, t("tl.no_release")),
+                Some(Err(e)) => ui.colored_label(theme::tk().err, tf!("tl.query_failed", e)),
+                Some(Ok(Availability::None { reason, .. })) => ui.colored_label(theme::warn(), reason),
                 Some(Ok(Availability::Offer(o))) => ui.label(format!("{} ({}, {}, SHA-256 {:?})", o.version, o.tag, o.asset, o.sha_source)),
             };
             ui.end_row();
@@ -396,14 +400,14 @@ impl Tools {
         ui.separator();
 
         ui.add_enabled_ui(!busy, |ui| {
-            ui.label(egui::RichText::new(t("tl.what")).color(theme::GRIS));
+            ui.label(egui::RichText::new(t("tl.what")).color(theme::tk().dim));
             ui.radio_value(&mut self.source, FwSource::Release, t("tl.src_release"));
             ui.radio_value(&mut self.source, FwSource::File, t("tl.src_file"));
             if self.source == FwSource::File {
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.file).hint_text(t("tl.file_hint")).desired_width(400.0));
                 });
-                ui.colored_label(theme::AMBAR, t("tl.file_warn"));
+                ui.colored_label(theme::warn(), t("tl.file_warn"));
             }
             ui.horizontal(|ui| {
                 ui.label(t("tl.port"));
@@ -432,13 +436,13 @@ impl Tools {
                     let v = release::compare(cur, o.version);
                     match v {
                         release::Verdict::Upgrade => {
-                            ui.colored_label(theme::VERDE, tf!("tl.upgrade", cur.map(|c| c.to_string()).unwrap_or_default(), o.version));
+                            ui.colored_label(theme::tk().ok, tf!("tl.upgrade", cur.map(|c| c.to_string()).unwrap_or_default(), o.version));
                         }
                         release::Verdict::Same => {
                             ui.label(t("tl.same"));
                         }
                         release::Verdict::Downgrade => {
-                            ui.colored_label(theme::AMBAR, t("tl.older"));
+                            ui.colored_label(theme::warn(), t("tl.older"));
                         }
                         release::Verdict::Unknown => {
                             ui.label(t("tl.unknown"));
@@ -453,9 +457,9 @@ impl Tools {
             blocker = Some(t("tl.pick_bin").into());
         }
         if let Some(b) = &blocker {
-            ui.colored_label(theme::GRIS, b);
+            ui.colored_label(theme::tk().dim, b);
         }
-        ui.label(egui::RichText::new(flash::BOOT_HELP).small().color(theme::GRIS)).on_hover_text(t("tl.boot_tip"));
+        ui.label(egui::RichText::new(flash::BOOT_HELP).small().color(theme::tk().dim)).on_hover_text(t("tl.boot_tip"));
 
         ui.add_enabled_ui(!busy && blocker.is_none(), |ui| {
             if !self.confirm_flash {
@@ -468,7 +472,7 @@ impl Tools {
                 }
             } else {
                 ui.horizontal(|ui| {
-                    ui.colored_label(theme::AMBAR, t("tl.flash_warn"));
+                    ui.colored_label(theme::warn(), t("tl.flash_warn"));
                 });
                 ui.horizontal(|ui| {
                     if ui.button(t("tl.yes_flash")).clicked() {
@@ -522,9 +526,9 @@ impl Tools {
     fn ui_sd(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let busy = self.job.is_some();
         ui.label(tf!("tl.sd_intro", ventoy::VERSION));
-        ui.colored_label(theme::AMBAR, t("tl.sd_slow"));
+        ui.colored_label(theme::warn(), t("tl.sd_slow"));
         if cfg!(windows) {
-            ui.colored_label(theme::ROJO, t("tl.sd_windows"));
+            ui.colored_label(theme::tk().err, t("tl.sd_windows"));
             return;
         }
         ui.add_enabled_ui(!busy, |ui| {
@@ -538,7 +542,7 @@ impl Tools {
                 return;
             }
             Some(Err(e)) => {
-                ui.colored_label(theme::ROJO, e);
+                ui.colored_label(theme::tk().err, e);
                 return;
             }
             Some(Ok(v)) => v.clone(),
@@ -561,7 +565,7 @@ impl Tools {
                     }
                 });
                 if let Some(w) = why {
-                    ui.label(egui::RichText::new(format!("    {}", tf!("tl.unusable", w))).small().color(theme::GRIS));
+                    ui.label(egui::RichText::new(format!("    {}", tf!("tl.unusable", w))).small().color(theme::tk().dim));
                 }
             }
         });
@@ -570,18 +574,18 @@ impl Tools {
             return;
         };
         ui.separator();
-        ui.colored_label(theme::HUESO, tf!("tl.contents", d.id));
+        ui.colored_label(theme::tk().ink, tf!("tl.contents", d.id));
         for c in d.contents() {
             ui.label(format!("  {c}"));
         }
         if !d.is_riotkvm() && !d.is_card_reader() {
-            ui.colored_label(theme::AMBAR, t("tl.odd_disk"));
+            ui.colored_label(theme::warn(), t("tl.odd_disk"));
         }
         if let Err(e) = ventoy::plan(d.size) {
-            ui.colored_label(theme::ROJO, e.to_string());
+            ui.colored_label(theme::tk().err, e.to_string());
             return;
         }
-        ui.label(egui::RichText::new(t("tl.copy_isos")).color(theme::CIAN));
+        ui.label(egui::RichText::new(t("tl.copy_isos")).color(theme::tk().data));
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal(|ui| {
                 ui.label(tf!("tl.confirm", d.id));
@@ -591,7 +595,7 @@ impl Tools {
             if ui.add_enabled(ok, egui::Button::new(tf!("tl.erase", d.id))).clicked() {
                 self.launch_ventoy(ctx, d.clone());
             }
-            ui.label(egui::RichText::new(t("tl.admin")).small().color(theme::GRIS));
+            ui.label(egui::RichText::new(t("tl.admin")).small().color(theme::tk().dim));
         });
     }
 

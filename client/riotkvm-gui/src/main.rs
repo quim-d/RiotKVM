@@ -12,6 +12,8 @@ mod clip;
 mod dlog;
 mod hook;
 mod i18n;
+mod icons;
+mod kit;
 mod settings;
 mod share;
 mod theme;
@@ -250,6 +252,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
             theme::apply(&ctx);
+            egui_extras::install_image_loaders(&ctx);
             let session = Session::spawn_with(connector, &layout, Some(Box::new({
                 let c = ctx.clone();
                 move || c.request_repaint()

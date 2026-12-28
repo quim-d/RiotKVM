@@ -3,7 +3,7 @@
 //! La ventana es la única dueña del dongle y de la capturadora; los agentes entran por el socket local (`riotkvm_core::hub`).
 
 use crate::i18n::t;
-use crate::{theme, tf};
+use crate::{kit, theme, tf};
 use eframe::egui::{self, Color32, Key, Modifiers, RichText};
 use riotkvm_core::hub::{self, Control, Holder, Server, SessionHost, Why};
 use riotkvm_core::session::Cmd;
@@ -18,7 +18,6 @@ pub struct Share {
     /// `None` = no se comparte (mock, otro proceso ya lo hace o el socket falló).
     server: Option<Server>,
     pub error: Option<String>,
-    history: bool,
 }
 
 /// Lo que la ventana debe hacer tras un cambio de control.
@@ -46,7 +45,7 @@ impl Share {
         let control = Control::new(true);
         let c = ctx.clone();
         control.set_notify(move || c.request_repaint());
-        let mut s = Share { control: control.clone(), server: None, error: None, history: false };
+        let mut s = Share { control: control.clone(), server: None, error: None };
         if enabled {
             match hub::serve(None, Arc::new(SessionHost::new(tx, control.clone())), Arc::new(TapScreen { tap }), control) {
                 Ok(Some(srv)) => s.server = Some(srv),
@@ -66,112 +65,119 @@ impl Share {
         Some(Act::Release)
     }
 
-    /// Menú «Agente» de la barra superior.
-    pub fn menu(&mut self, ui: &mut egui::Ui) {
-        if self.server.is_none() {
-            return;
-        }
-        ui.menu_button(t("sh.menu"), |ui| {
-            let mut private = self.control.private();
-            if ui.checkbox(&mut private, t("sh.private")).on_hover_text(t("sh.private_tip")).changed() {
-                self.control.set_private(private);
-            }
-            if ui.button(t("sh.history")).clicked() {
-                self.history = true;
-                ui.close();
-            }
-            if ui.button(t("sh.forget")).on_hover_text(t("sh.forget_tip")).clicked() {
-                self.control.forget_permissions();
-                ui.close();
-            }
-        });
+    /// ¿Se comparte con agentes? (sin servidor no hay pestaña ni cajón del agente).
+    pub fn enabled(&self) -> bool {
+        self.server.is_some()
     }
 
-    /// Franja con el turno. Solo se ve si hay un agente o si la persona le ha quitado el control.
-    pub fn bar(&mut self, ui: &mut egui::Ui) -> Option<Act> {
+    /// Turno para la pestaña del vídeo. `None` si no hay agente ni se le ha quitado el control.
+    pub fn turn(&self) -> Option<Turn> {
         let (holder, agent) = (self.control.holder(), self.control.active_agent());
         if self.server.is_none() || (agent.is_none() && holder == Holder::Agent) {
             return None;
         }
-        let mut act = None;
-        let col = match holder {
-            Holder::Agent => theme::MAGENTA,
-            Holder::Human(Why::Stopped) => theme::ROJO,
-            Holder::Human(_) => theme::VERDE,
-        };
-        egui::Panel::top("agent").frame(egui::Frame::new().fill(theme::NEGRO).inner_margin(egui::Margin::symmetric(8, 4)).stroke(egui::Stroke::new(1.0, col))).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                match holder {
-                    Holder::Agent => {
-                        ui.label(RichText::new(tf!("sh.turn_agent", agent.unwrap_or_default())).strong().color(col));
-                        if ui.button(RichText::new(t("sh.stop")).strong().color(theme::ROJO)).on_hover_text(tf!("sh.stop_tip", STOP_HELP)).clicked() {
-                            self.control.take(Why::Stopped);
-                            act = Some(Act::Release);
-                        }
-                        if ui.button(t("sh.take")).clicked() {
-                            self.control.take(Why::Button);
-                            act = Some(Act::Release);
-                        }
-                        if let Some(h) = self.control.history().iter().rev().find(|h| !h.agent.is_empty()) {
-                            ui.label(RichText::new(&h.what).color(theme::GRIS));
-                        }
-                    }
-                    Holder::Human(why) => {
-                        ui.label(RichText::new(t(if why == Why::Stopped { "sh.turn_stopped" } else { "sh.turn_you" })).strong().color(col));
-                        if ui.button(t("sh.give")).on_hover_text(t("sh.give_tip")).clicked() {
-                            self.control.give_back();
-                            act = Some(Act::Uncapture);
-                        }
-                        if self.control.private() {
-                            ui.label(RichText::new(t("sh.private_on")).strong().color(theme::AMBAR));
-                        }
-                    }
-                }
-            });
-        });
-        act
+        Some(match holder {
+            Holder::Agent => Turn::Agent { name: agent.unwrap_or_default(), last: self.control.history().iter().rev().find(|h| !h.agent.is_empty()).map(|h| h.what.clone()) },
+            Holder::Human(why) => Turn::You { stopped: why == Why::Stopped, private: self.control.private() },
+        })
     }
 
-    /// Peticiones de permiso e historial.
-    pub fn windows(&mut self, ctx: &egui::Context) {
-        if let Some(name) = self.control.asking().first() {
-            egui::Window::new(t("sh.ask_title")).id(egui::Id::unique("agent-ask")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
-                ui.label(RichText::new(tf!("sh.ask", name)).size(16.0).color(theme::AMBAR));
-                ui.label(t("sh.ask_what"));
-                ui.horizontal(|ui| {
-                    if ui.button(t("sh.allow")).clicked() {
-                        self.control.answer(name, true, false);
-                    }
-                    if ui.button(t("sh.always")).clicked() {
-                        self.control.answer(name, true, true);
-                    }
-                    if ui.button(RichText::new(t("sh.deny")).color(theme::ROJO)).clicked() {
-                        self.control.answer(name, false, false);
-                    }
-                });
-            });
+    /// «Parar agente»: suelta todo y descarta lo pendiente.
+    pub fn stop(&self) -> Act {
+        self.control.take(Why::Stopped);
+        Act::Release
+    }
+
+    /// «Tomar control»: el agente queda en pausa.
+    pub fn take(&self) -> Act {
+        self.control.take(Why::Button);
+        Act::Release
+    }
+
+    /// «Devolver a …»: el agente puede volver a teclear y ver la pantalla.
+    pub fn give_back(&self) -> Act {
+        self.control.give_back();
+        Act::Uncapture
+    }
+
+    /// Contenido del cajón «Agente»: modo privado, historial y permisos.
+    pub fn body(&mut self, ui: &mut egui::Ui) {
+        let k = theme::tk();
+        if self.server.is_none() {
+            ui.label(RichText::new(self.error.clone().unwrap_or_else(|| t("sh.off").into())).color(k.dim));
+            return;
         }
-        if self.history {
-            let mut open = true;
-            egui::Window::new(t("sh.history")).id(egui::Id::unique("agent-history")).open(&mut open).default_width(460.0).show(ctx, |ui| {
-                let h = self.control.history();
-                if h.is_empty() {
-                    ui.label(t("sh.empty"));
-                }
-                egui::ScrollArea::vertical().max_height(360.0).stick_to_bottom(true).show(ui, |ui| {
-                    for e in &h {
-                        let ago = e.at.elapsed().unwrap_or_default().as_secs();
-                        let ago = if ago < 60 { format!("{ago} s") } else { format!("{} min", ago / 60) };
-                        let (who, col): (&str, Color32) = if e.agent.is_empty() { (t("sh.you"), theme::VERDE) } else { (&e.agent, theme::MAGENTA) };
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(tf!("sh.ago", ago)).color(theme::GRIS));
-                            ui.label(RichText::new(who).color(col));
-                            ui.label(&e.what);
-                        });
-                    }
+        let private = self.control.private();
+        if kit::option_card(ui, private, k.accent, t("sh.private"), t("sh.private_tip"), |ui| {
+            let mut p = private;
+            ui.checkbox(&mut p, "");
+        })
+        .clicked()
+        {
+            self.control.set_private(!private);
+        }
+        kit::section(ui, t("sh.history"));
+        let h = self.control.history();
+        if h.is_empty() {
+            ui.label(RichText::new(t("sh.empty")).color(k.dim));
+        }
+        egui::ScrollArea::vertical().id_salt("agent-history").max_height(420.0).stick_to_bottom(true).show(ui, |ui| {
+            for e in &h {
+                let ago = e.at.elapsed().unwrap_or_default().as_secs();
+                let ago = if ago < 60 { format!("{ago} s") } else { format!("{} min", ago / 60) };
+                let (who, col): (&str, Color32) = if e.agent.is_empty() { (t("sh.you"), k.ok) } else { (&e.agent, k.agent) };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(tf!("sh.ago", ago)).color(k.dim).size(12.0));
+                    ui.label(RichText::new(who).font(theme::bold(13.0)).color(col));
+                    ui.label(&e.what);
                 });
-            });
-            self.history = open;
+                ui.separator();
+            }
+        });
+        ui.add_space(6.0);
+        if kit::tip(kit::Btn::danger(t("sh.forget")).show(ui), t("sh.forget"), t("sh.forget_tip"), &[], "").clicked() {
+            self.control.forget_permissions();
         }
     }
+
+    /// Petición de permiso de un agente (diálogo centrado).
+    pub fn windows(&mut self, ctx: &egui::Context) {
+        let k = theme::tk();
+        if let Some(name) = self.control.asking().first() {
+            egui::Window::new(t("sh.ask_title")).id(egui::Id::unique("agent-ask")).title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
+                ui.set_width(500.0);
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    kit::warn_badge(ui, t("sh.ask_badge"));
+                    ui.label(RichText::new(tf!("sh.ask", name)).font(theme::bold(16.0)).color(theme::warn()));
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(t("sh.ask_what"));
+                    kit::keycaps(ui, &["Ctrl", "Shift", "F11"], k.ink);
+                });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if kit::Btn::primary(t("sh.allow")).show(ui).clicked() {
+                        self.control.answer(name, true, false);
+                    }
+                    if kit::Btn::new(t("sh.always")).show(ui).clicked() {
+                        self.control.answer(name, true, true);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if kit::Btn::danger(t("sh.deny")).show(ui).clicked() {
+                            self.control.answer(name, false, false);
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+            });
+        }
+    }
+}
+
+/// Quién manda, para la pestaña del vídeo.
+pub enum Turn {
+    Agent { name: String, last: Option<String> },
+    You { stopped: bool, private: bool },
 }

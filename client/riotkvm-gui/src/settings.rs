@@ -12,7 +12,8 @@
 //! Se guarda en `target.txt` (directorio de estado de `riotkvm_core::config`); `RIOTKVM_ABS_BUTTONS` manda al arrancar.
 
 use crate::i18n::{self, t, Lang};
-use crate::{dlog, hook, theme, tf};
+use crate::icons::{self, Icon};
+use crate::{dlog, hook, kit, theme, tf};
 use riotkvm_core::led::{Led, DEFAULT_BRIGHT};
 use riotkvm_core::session::{abs_buttons_env_override, SessionOpts, TargetOs};
 use eframe::egui;
@@ -95,6 +96,7 @@ fn path_label(via_rel: bool) -> &'static str {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Target,
+    Look,
     Keyboard,
     Light,
     Lang,
@@ -143,6 +145,7 @@ impl Light {
 pub struct Info<'a> {
     pub layout: &'a str,
     pub mouse_abs: bool,
+    pub mouse_pref: crate::app::MousePref,
     pub paste_chord: &'a str,
     pub transport: &'a str,
 }
@@ -156,6 +159,8 @@ pub enum Change {
     Led(Led),
     /// Idioma de la GUI (ya aplicado): la app actualiza el título de la ventana.
     Lang,
+    /// Modo del ratón elegido (auto / abs / rel).
+    Mouse(crate::app::MousePref),
 }
 
 pub struct Settings {
@@ -179,6 +184,7 @@ impl Settings {
         // (pruebas/capturas) RIOTKVM_GUI_SETTINGS=target|keyboard|light|lang|info abre la ventana en esa pestaña
         let tab = match riotkvm_core::config::env("GUI_SETTINGS").as_deref() {
             Some("keyboard") => Some(Tab::Keyboard),
+            Some("look") => Some(Tab::Look),
             Some("light") => Some(Tab::Light),
             Some("lang") => Some(Tab::Lang),
             Some("info") => Some(Tab::Info),
@@ -202,42 +208,68 @@ impl Settings {
         }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, info: &Info) -> Option<Change> {
-        if !self.open {
-            return None;
-        }
-        let mut open = true;
-        let mut change = None;
-        egui::Window::new(t("top.settings")).id(egui::Id::unique("settings")).open(&mut open).default_pos([60.0, 80.0]).default_width(460.0).resizable(true).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Target, t("s.tab_target"));
-                ui.selectable_value(&mut self.tab, Tab::Keyboard, t("s.tab_keyboard"));
-                ui.selectable_value(&mut self.tab, Tab::Light, t("s.tab_light"));
-                ui.selectable_value(&mut self.tab, Tab::Lang, t("s.tab_lang"));
-                ui.selectable_value(&mut self.tab, Tab::Info, t("s.tab_info"));
-            });
-            ui.separator();
-            // contenido con scroll que ocupa todo el alto: la ventana se puede estirar en vertical
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                change = match self.tab {
-                    Tab::Target => self.target_tab(ui, info),
-                    Tab::Keyboard => keyboard_tab(ui, info),
-                    Tab::Light => self.light_tab(ui),
-                    Tab::Lang => lang_tab(ui),
-                    Tab::Info => {
-                        info_tab(ui, info);
-                        None
-                    }
-                };
-            });
+    /// Contenido del cajón «Ajustes».
+    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, info: &Info) -> Option<Change> {
+        let k = theme::tk();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (tab, key) in [(Tab::Target, "s.tab_target"), (Tab::Look, "s.tab_look"), (Tab::Keyboard, "s.tab_keyboard"), (Tab::Light, "s.tab_light"), (Tab::Lang, "s.tab_lang"), (Tab::Info, "s.tab_info")] {
+                if kit::Btn::ghost(t(key), self.tab == tab).small().show(ui).clicked() {
+                    self.tab = tab;
+                }
+            }
         });
-        self.open = open;
-        change
+        ui.add_space(2.0);
+        ui.painter().hline(ui.max_rect().x_range(), ui.cursor().min.y, egui::Stroke::new(1.0, k.line));
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().id_salt("settings-body").auto_shrink([false, false]).show(ui, |ui| match self.tab {
+            Tab::Target => self.target_tab(ui, info),
+            Tab::Look => look_tab(ui, ctx),
+            Tab::Keyboard => keyboard_tab(ui, info),
+            Tab::Light => self.light_tab(ui),
+            Tab::Lang => lang_tab(ui),
+            Tab::Info => {
+                info_tab(ui, info);
+                None
+            }
+        })
+        .inner
     }
 
     fn target_tab(&mut self, ui: &mut egui::Ui, info: &Info) -> Option<Change> {
-        ui.label(egui::RichText::new(t("s.os_title")).strong().color(theme::HUESO));
-        ui.label(egui::RichText::new(t("s.os_hint")).color(theme::GRIS));
+        use crate::app::MousePref;
+        let k = theme::tk();
+        kit::section(ui, t("s.mouse_title"));
+        let mut mouse = None;
+        for (p, icon, title, desc) in [
+            (MousePref::Auto, None, t("m.auto_t"), t("m.auto_d")),
+            (MousePref::Abs, Some(Icon::Abs), t("m.abs_t"), t("m.abs_d")),
+            (MousePref::Rel, Some(Icon::Rel), t("m.rel_t"), t("m.rel_d")),
+        ] {
+            let on = info.mouse_pref == p;
+            if kit::option_card(ui, on, k.accent, title, desc, |ui| {
+                let c = if on { k.accent } else { k.dim };
+                match icon {
+                    Some(i) => {
+                        icons::show(ui, i, 18.0, c);
+                    }
+                    None => {
+                        icons::show(ui, Icon::Mouse, 18.0, c);
+                    }
+                }
+            })
+            .clicked()
+                && !on
+            {
+                mouse = Some(Change::Mouse(p));
+            }
+        }
+        if mouse.is_some() {
+            return mouse;
+        }
+        ui.add_space(8.0);
+        kit::section(ui, t("s.os_title"));
+        ui.label(egui::RichText::new(t("s.os_hint")).color(theme::tk().dim));
         ui.add_space(6.0);
         let before = self.compat;
         ui.horizontal(|ui| {
@@ -261,9 +293,9 @@ impl Settings {
         });
         if !info.mouse_abs {
             let msg = if self.compat.os == Some(TargetOs::Macos) { t("s.rel_macos") } else { t("s.rel_na") };
-            ui.colored_label(theme::AMBAR, msg);
+            ui.colored_label(theme::warn(), msg);
         } else if self.env_note.is_some() {
-            ui.colored_label(theme::AMBAR, t("s.env_note"));
+            ui.colored_label(theme::warn(), t("s.env_note"));
         }
         if self.compat == before {
             return None;
@@ -315,7 +347,7 @@ impl Settings {
         }
         if l.supported == Some(false) {
             ui.add_space(6.0);
-            ui.colored_label(theme::AMBAR, t("s.no_led"));
+            ui.colored_label(theme::warn(), t("s.no_led"));
         }
         if l.led == before {
             return None;
@@ -327,8 +359,37 @@ impl Settings {
     }
 }
 
+/// Tema de la ventana: hacker (el del LCD), claro u oscuro. Se aplica al momento y se guarda.
+fn look_tab(ui: &mut egui::Ui, ctx: &egui::Context) -> Option<Change> {
+    kit::section(ui, t("s.look_title"));
+    let cur = theme::current();
+    for th in theme::Theme::ALL {
+        let (name, desc) = th.keys();
+        let tok = th.tokens();
+        let k = theme::tk();
+        if kit::option_card(ui, cur == th, k.accent, t(name), t(desc), |ui| {
+            // miniatura: fondo, barra y marco del vídeo con el acento del tema
+            let (r, _) = ui.allocate_exact_size(egui::vec2(84.0, 52.0), egui::Sense::hover());
+            let p = ui.painter();
+            let cr = egui::CornerRadius::same(tok.rs);
+            p.rect_filled(r, cr, tok.bg);
+            p.rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(r.width(), 11.0)), cr, tok.surface);
+            p.rect_filled(egui::Rect::from_min_max(r.min + egui::vec2(6.0, 17.0), r.max - egui::vec2(6.0, 6.0)), cr, egui::Color32::BLACK);
+            p.rect_stroke(egui::Rect::from_min_max(r.min + egui::vec2(6.0, 17.0), r.max - egui::vec2(6.0, 6.0)), cr, egui::Stroke::new(1.5, tok.accent), egui::StrokeKind::Inside);
+            p.rect_stroke(r, cr, egui::Stroke::new(1.0, k.line), egui::StrokeKind::Inside);
+        })
+        .clicked()
+            && cur != th
+        {
+            theme::set(ctx, th);
+            dlog!("tema -> {}", th.code());
+        }
+    }
+    None
+}
+
 fn keyboard_tab(ui: &mut egui::Ui, info: &Info) -> Option<Change> {
-    ui.label(egui::RichText::new(t("s.kbd_title")).strong().color(theme::HUESO));
+    ui.label(egui::RichText::new(t("s.kbd_title")).strong().color(theme::tk().ink));
     ui.add_space(6.0);
     let mut pick = None;
     for n in riotkvm_core::layouts::LAYOUT_NAMES {
@@ -341,7 +402,7 @@ fn keyboard_tab(ui: &mut egui::Ui, info: &Info) -> Option<Change> {
 
 /// Idioma de la GUI: cada opción en su propio idioma; se aplica al momento.
 fn lang_tab(ui: &mut egui::Ui) -> Option<Change> {
-    ui.label(egui::RichText::new(t("s.lang_title")).strong().color(theme::HUESO));
+    ui.label(egui::RichText::new(t("s.lang_title")).strong().color(theme::tk().ink));
     ui.add_space(6.0);
     let cur = i18n::lang();
     let mut pick = None;
@@ -363,7 +424,7 @@ fn info_tab(ui: &mut egui::Ui, info: &Info) {
     ui.label(tf!("s.info_release", hook::ESCAPE_HELP));
     ui.label(tf!("s.info_paste", info.paste_chord));
     ui.separator();
-    ui.label(egui::RichText::new(format!("RiotKVM {} · {}", env!("CARGO_PKG_VERSION"), info.transport)).color(theme::GRIS));
+    ui.label(egui::RichText::new(format!("RiotKVM {} · {}", env!("CARGO_PKG_VERSION"), info.transport)).color(theme::tk().dim));
     repo_link(ui);
 }
 

@@ -51,3 +51,17 @@ Monoespaciada, sin suavizado artístico. LCD: bitmap Font0 6x8 de LovyanGFX (tam
 | Mini-calavera (splash/ojos) | `skull.ico` como icono de ventana/instalador y `skull_32/64` en cabecera; ojos magenta = BLE enlazado (opcional) |
 | `! CAMBIANDO RUMBO...` marco ámbar | Diálogo/banner ámbar durante el cambio de modo |
 | Atenuación por inactividad | Sin equivalente; no atenuar la GUI |
+
+## 8. Interfaz v2: tres temas, un sistema
+Código: `client/riotkvm-gui/src/theme.rs` (tokens), `kit.rs` (componentes), `icons.rs` (iconos). Prototipo navegable del diseño: artifact «RiotKVM: prototipo de interfaz v2».
+
+- **Temas**: Hacker (este documento, §1–6), Claro y Oscuro. Claro y Oscuro comparten paleta: rampa neutra fría `N0 #FFFFFF · N50 #F5F6F8 · N100 #ECEEF2 · N200 #E0E3E9 · N300 #CAD0D8 · N400 #9CA3AE · N500 #646C78 · N600 #4B525D · N700 #343940 · N800 #24282E · N850 #1C1F24 · N900 #15171B · N950 #0E1013` y tonos con paso 400 (oscuro) / 600 (claro): azul `#4C9BFF/#006FFF`, verde `#3DCC6B/#147A3A`, magenta `#EE5CC6/#A8208A`, turquesa `#38C6DE/#0A7286`, violeta `#9B87FF/#6847E0`, rojo `#FF6B66/#C62F28`, y amarillo limón `#FFD43B`. El botón primario es `#006FFF` en los dos.
+- **Sin naranjas ni marrones** en Claro/Oscuro. El amarillo solo como relleno con texto oscuro (chip «Esperando», «Permiso», «BIOS»), nunca como color de texto.
+- **Significado fijo**: lo tienes tú = azul (ámbar en hacker) · agente = magenta · bien = verde · error = rojo · espera/aviso = amarillo · modos A/B/C = violeta/turquesa/verde (ámbar/cian/verde en hacker).
+- **Jerarquía de botones**: un primario por zona (Capturar); secundario (borde); transparente (acciones de la barra, pestañas); peligro (borde rojo); relleno de estado (Soltar azul, Tomar control magenta). Tamaños 26/32/38 px. Las teclas de un atajo se dibujan como teclas físicas dentro del botón o la explicación.
+- **Explicaciones al pasar el ratón** en todo lo que no se explica solo: título, para qué sirve y atajo. Salen a los 0,1 s y se van al instante.
+- **Ratón siempre a la vista** (Auto · Abs · Rel): con un dongle todavía poco robusto, poder forzarlo en un clic importa más que ahorrar sitio.
+- **Estado en el marco**: la pestaña pegada al vídeo y el color del marco dicen quién manda (libre, capturado, agente, agente parado, sin enlace). Nada de franjas extra.
+- **Cajón lateral** para todo lo que se configura (Vídeo, Pegar, Agente, Ajustes, Tools); ventanas flotantes solo para decidir (permiso de un agente, pegar un texto largo).
+- **Iconos propios**, trazo 1,8 sobre 24 px: garfio de abordaje (capturar), garfio soltándose (soltar), mano (tomar control), cabo roto (sin enlace), tecla con `>_` (teclas), hoja que baja al teclado (pegar), loro (agente), timón (ajustes), dongle con rayo (tools), catalejo (vídeo), mira (abs), flechas (rel). En Hacker la barra va en texto, como el LCD, salvo con poco ancho.
+- **Tipografía**: Inter (Claro/Oscuro) y JetBrains Mono (Hacker, teclas y datos), embebidas (SIL OFL 1.1).

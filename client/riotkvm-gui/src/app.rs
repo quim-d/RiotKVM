@@ -5,7 +5,8 @@
 
 use crate::dlog::{BUTTONS, ERRORS, KEYS, MOVES};
 use crate::i18n::{t, t_or};
-use crate::{dlog, hook, theme, tf};
+use crate::icons::{self, Icon};
+use crate::{dlog, hook, kit, theme, tf};
 use riotkvm_core::input::abs_from_pixels;
 use std::sync::atomic::Ordering::Relaxed;
 use riotkvm_core::session::{Cmd, Event, PasteJob, Session};
@@ -19,6 +20,42 @@ use std::time::{Duration, Instant};
 pub enum MouseMode {
     Absolute,
     Relative,
+}
+
+/// Modo de ratón elegido por la persona. `Auto`: absoluto, y relativo mientras el dongle avise de BIOS (`boot`), que es
+/// justo cuando el absoluto no funciona. Se guarda en `mouse.txt`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MousePref {
+    Auto,
+    Abs,
+    Rel,
+}
+
+impl MousePref {
+    fn load() -> MousePref {
+        match riotkvm_core::config::load("mouse.txt").as_deref().map(str::trim) {
+            Some("abs") => MousePref::Abs,
+            Some("rel") => MousePref::Rel,
+            _ => MousePref::Auto,
+        }
+    }
+    fn save(self) {
+        riotkvm_core::config::save("mouse.txt", match self {
+            MousePref::Auto => "auto",
+            MousePref::Abs => "abs",
+            MousePref::Rel => "rel",
+        });
+    }
+}
+
+/// Panel lateral abierto (uno a la vez; el vídeo se estrecha y sigue a la vista).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Drawer {
+    Video,
+    Paste,
+    Agent,
+    Settings,
+    Tools,
 }
 
 /// Fuente de vídeo en marcha; se reinicia al cambiar de modo (1080p30 <-> 720p60...).
@@ -125,8 +162,7 @@ enum Action {
     Keys(String),
     Repeat,
     PasteClip,
-    OpenPasteWin,
-    PasteWinText,
+    PasteText,
     ConfirmPaste,
     CancelPending,
     StopJob,
@@ -199,12 +235,15 @@ pub struct App {
     // distribución del teclado del servidor, pegado y envío de teclas
     layout: String,
     paste: PasteCfg,
-    paste_win: bool,
+    drawer: Option<Drawer>,
+    mouse_pref: MousePref,
+    /// Paleta «Enviar teclas» abierta y lo escrito en ella.
+    palette: bool,
+    pal_q: String,
     paste_text: String,
     pending: Option<Pending>,
     job: Option<(String, usize, usize)>,
     note: Option<(String, Instant, bool)>,
-    custom_keys: String,
     rep_combo: String,
     rep_interval: u32,
     rep_secs: f32,
@@ -319,12 +358,14 @@ impl App {
             last_dev_refresh: Instant::now() - Duration::from_secs(60),
             layout: String::new(),
             paste: PasteCfg::load(),
-            paste_win: false,
+            drawer: None,
+            mouse_pref: if mode == MouseMode::Relative { MousePref::Rel } else { MousePref::load() },
+            palette: false,
+            pal_q: String::new(),
             paste_text: String::new(),
             pending: None,
             job: None,
             note: None,
-            custom_keys: String::new(),
             rep_combo: "f2".into(),
             rep_interval: 250,
             rep_secs: 10.0,
@@ -341,6 +382,14 @@ impl App {
             app.note(e, true);
         }
         app.refresh_devices();
+        // (pruebas/capturas) RIOTKVM_GUI_OPEN=keys|paste|video|agent abre la paleta o ese panel al arrancar
+        match riotkvm_core::config::env("GUI_OPEN").as_deref() {
+            Some("keys") => app.palette = true,
+            Some("paste") => app.drawer = Some(Drawer::Paste),
+            Some("video") => app.drawer = Some(Drawer::Video),
+            Some("agent") => app.drawer = Some(Drawer::Agent),
+            _ => {}
+        }
         hook::set_paste_chord(app.opts.paste_chord);
         if start_captured {
             app.set_capture(&ctx, true);
@@ -537,8 +586,7 @@ impl App {
                 self.send(Cmd::Repeat { combo, interval_ms: self.rep_interval, secs: self.rep_secs });
             }
             Action::PasteClip => self.paste_clipboard(),
-            Action::OpenPasteWin => self.paste_win = true,
-            Action::PasteWinText => {
+            Action::PasteText => {
                 let t = self.paste_text.clone();
                 self.start_paste(t);
             }
@@ -896,356 +944,47 @@ impl eframe::App for App {
         self.drain_events();
         self.poll_video_source();
         self.upload_video(&ctx);
-
-        // ---- barra superior
+        self.tools.tick(&ctx);
+        // RIOTKVM_GUI_SETTINGS / RIOTKVM_GUI_TOOLS (pruebas) o un .bin arrastrado: abren su panel
+        if std::mem::take(&mut self.tools.open) {
+            self.drawer = Some(Drawer::Tools);
+        }
+        if std::mem::take(&mut self.settings.open) {
+            self.drawer = Some(Drawer::Settings);
+        }
+        self.auto_mouse(&ctx);
         let mut action: Option<Action> = None;
         let paste_before = self.paste;
-        let (mode_name, mode_col) = theme::mode_style(self.status.as_ref().and_then(|s| s.4.as_deref()));
-        // cabecera: franja de 1 línea con el color del modo
-        egui::Panel::top("head").frame(egui::Frame::new().fill(theme::NEGRO).inner_margin(egui::Margin::symmetric(8, 4)).stroke(egui::Stroke::new(1.0, mode_col))).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(t) = &self.skull {
-                    ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::splat(24.0)));
-                }
-                ui.label(egui::RichText::new("RiotKVM").strong().size(16.0).color(theme::HUESO));
-                if let Some(t) = self.mode_icons.iter().find(|(n, _)| *n == mode_name).map(|(_, t)| t) {
-                    ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::splat(20.0)));
-                }
-                ui.label(egui::RichText::new(mode_name).strong().size(16.0).color(mode_col));
-                ui.separator();
-                let label = if self.captured { t("top.release") } else { t("top.capture") };
-                if ui.button(label).clicked() {
-                    let on = !self.captured;
-                    self.set_capture(&ctx, on);
-                }
-                ui.separator();
-                let mut new_mouse = self.mode;
-                ui.label(egui::RichText::new(t("top.mouse")).color(theme::GRIS));
-                ui.selectable_value(&mut new_mouse, MouseMode::Absolute, "abs");
-                ui.selectable_value(&mut new_mouse, MouseMode::Relative, "rel");
-                if new_mouse != self.mode {
-                    self.mode = new_mouse;
-                    dlog!("modo de ratón -> {:?} (captura={})", self.mode, self.captured);
-                    if self.captured {
-                        // cambio en caliente: se sueltan botones y se reajusta el cursor local
-                        self.send(Cmd::ReleaseAll);
-                        self.held = 0;
-                        self.rel_acc = Vec2::ZERO;
-                        let rel = self.mode == MouseMode::Relative;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::CursorVisible(!rel));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::CursorGrab(grab_mode(rel)));
-                    }
-                }
-                ui.separator();
-                // ---- Vídeo
-                ui.menu_button(t("vid.menu"), |ui| {
-                    ui.label(egui::RichText::new(t("vid.source")).color(theme::GRIS));
-                    let mut pick_src: Option<String> = None;
-                    if ui.selectable_label(self.src_pref == "auto" || self.src_pref.is_empty(), t("vid.auto")).clicked() {
-                        pick_src = Some("auto".into());
-                    }
-                    for d in &self.devices {
-                        let l = format!("{}{}{}{}", d.name, if d.node.is_empty() { String::new() } else { format!(" [{}]", d.node) }, if d.capture_card { t("vid.card") } else { "" }, if d.virtual_cam { " (virtual)" } else { "" });
-                        if ui.selectable_label(self.src_pref.eq_ignore_ascii_case(&d.name), l).clicked() {
-                            pick_src = Some(d.name.clone());
-                        }
-                    }
-                    if ui.selectable_label(self.src_pref == "none", t("vid.none")).clicked() {
-                        pick_src = Some("none".into());
-                    }
-                    if ui.small_button(t("vid.refresh")).on_hover_text(t("vid.refresh_tip")).clicked() {
-                        self.refresh_devices();
-                        if self.video.latest.error().map(|e| e.contains("se detienen los reintentos")).unwrap_or(false) {
-                            let p = if self.src_pref.is_empty() { "auto".to_string() } else { self.src_pref.clone() };
-                            self.select_source(&p);
-                        }
-                    }
-                    ui.separator();
-                    ui.label(egui::RichText::new(t("vid.res")).color(theme::GRIS));
-                    let avail: Vec<(String, u32, u32, u32)> = if self.modes.is_empty() {
-                        VIDEO_MODES.iter().map(|m| (t_or(m.0).to_string(), m.1, m.2, m.3)).collect()
-                    } else {
-                        self.modes.iter().map(|(w, h, f)| (format!("{w}x{h} · {f} fps{}", if (*w, *h, *f) == (1280, 720, 60) { t("vid.low_lat") } else { "" }), *w, *h, *f)).collect()
-                    };
-                    let mut pick: Option<(u32, u32, u32)> = None;
-                    for (label, w, h, fps) in &avail {
-                        let on = (*w, *h, *fps) == (self.video.mode.w, self.video.mode.h, self.video.mode.fps);
-                        if ui.selectable_label(on, label.as_str()).clicked() {
-                            pick = Some((*w, *h, *fps));
-                        }
-                    }
-                    if let Some(p) = pick_src {
-                        self.select_source(&p);
-                        ui.close();
-                    }
-                    if let Some((w, h, fps)) = pick {
-                        save_video_mode(w, h, fps);
-                        let mode = Mode { w, h, fps, format: "mjpeg".into() };
-                        self.video.restart(mode);
-                        self.tex = None;
-                        self.vsize = (0, 0);
-                        ui.close();
-                    }
-                });
-                // ---- Teclado (distribución del servidor)
-                ui.menu_button(t("keys.menu"), |ui| {
-                    for (title, list) in [(t("keys.system"), KEYS_SYSTEM), ("Linux TTY", KEYS_TTY), (t("keys.fn"), KEYS_BIOS)] {
-                        ui.menu_button(title, |ui| {
-                            for (label, combo) in list {
-                                if ui.button(t_or(*label)).clicked() {
-                                    action = Some(Action::Keys((*combo).into()));
-                                    ui.close();
-                                }
-                            }
-                        });
-                    }
-                    ui.separator();
-                    ui.label(t("keys.custom"));
-                    let r = ui.add(egui::TextEdit::singleline(&mut self.custom_keys).hint_text(t("keys.custom_hint")).desired_width(220.0));
-                    if (ui.button(t("keys.send")).clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))) && !self.custom_keys.trim().is_empty() {
-                        action = Some(Action::Keys(self.custom_keys.clone()));
-                        ui.close();
-                    }
-                    ui.separator();
-                    ui.label(t("keys.repeat"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.rep_combo).desired_width(70.0));
-                        ui.add(egui::DragValue::new(&mut self.rep_interval).range(20..=2000).suffix(" ms"));
-                        ui.add(egui::DragValue::new(&mut self.rep_secs).range(1.0..=120.0).suffix(" s"));
-                    });
-                    if self.job.is_some() {
-                        if ui.button(t("keys.stop")).clicked() {
-                            action = Some(Action::StopJob);
-                        }
-                    } else if ui.button(t("keys.start_repeat")).clicked() {
-                        action = Some(Action::Repeat);
-                        ui.close();
-                    }
-                });
-                ui.menu_button(t("paste.menu"), |ui| {
-                    if ui.button(tf!("paste.clip", self.opts.paste_chord.label())).clicked() {
-                        action = Some(Action::PasteClip);
-                        ui.close();
-                    }
-                    if ui.button(t("paste.type")).clicked() {
-                        action = Some(Action::OpenPasteWin);
-                        ui.close();
-                    }
-                    ui.separator();
-                    ui.radio_value(&mut self.paste.physical, false, t("paste.by_layout"));
-                    ui.radio_value(&mut self.paste.physical, true, t("paste.physical"));
-                    ui.add(egui::Slider::new(&mut self.paste.per_key_ms, 0..=50).text(t("paste.ms")));
-                    ui.checkbox(&mut self.paste.confirm_always, tf!("paste.confirm", CONFIRM_OVER));
-                });
-                if ui.add(egui::Button::new(t("top.settings")).selected(self.settings.open)).clicked() {
-                    self.settings.open = !self.settings.open;
-                }
-                if ui.button(t("top.tools")).on_hover_text(t("top.tools_tip")).clicked() {
-                    self.tools.open = true;
-                }
-                self.share.menu(ui);
-                let info = self.video.latest.info();
-                ui.label(egui::RichText::new(if info.is_empty() { self.video.desc.clone() } else { info }).color(theme::GRIS));
-            });
-        });
 
-        // ---- turno agente / persona
         let mut act = self.share.shortcut(&ctx);
-        act = self.share.bar(ui).or(act);
+        if let Some(a) = self.top_bar(ui, &ctx, &mut action) {
+            act = Some(a);
+        }
+        self.status_bar(ui, &mut action);
+        if let Some(d) = self.drawer {
+            self.drawer_panel(ui, &ctx, d, &mut action);
+        }
+        let (img_rect, hov, clicked, tab_act) = self.video_panel(ui, &ctx);
+        if tab_act.is_some() {
+            act = tab_act;
+        }
         match act {
             Some(crate::share::Act::Release) => self.send(Cmd::ReleaseAll),
             Some(crate::share::Act::Uncapture) => self.set_capture_why(&ctx, false, "control devuelto al agente"),
             None => {}
         }
         self.share.windows(&ctx);
-
-        // ---- barra de estado
-        // línea propia y siempre visible mientras haya captura: cómo salir
-        if self.captured {
-            egui::Panel::bottom("escape").show(ui, |ui| {
-                let teclado = if self.hook_ok { t("bar.kbd_full") } else { t("bar.kbd_limited") };
-                let raton = if self.mode == MouseMode::Absolute { t("s.abs") } else { t("s.rel") };
-                ui.label(egui::RichText::new(tf!("bar.captured", teclado, raton, hook::ESCAPE_HELP)).strong().color(theme::AMBAR));
-            });
+        if self.palette {
+            self.keys_palette(&ctx, &mut action);
         }
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let tg = |ui: &mut egui::Ui, t: theme::Tag, label: &str, val: &str, vcol: Color32| {
-                    let (txt, col) = theme::tag(t);
-                    ui.label(egui::RichText::new(txt).color(col));
-                    ui.label(egui::RichText::new(label).color(theme::HUESO));
-                    if !val.is_empty() {
-                        ui.label(egui::RichText::new(val).color(vcol));
-                    }
-                };
-                match &self.link {
-                    LinkState::Connected { name, .. } => tg(ui, theme::Tag::Ok, "ble", self.tools.dongle_name().unwrap_or(name), theme::MAGENTA),
-                    LinkState::Searching => tg(ui, theme::Tag::Wait, "ble", &format!("scan ({})", self.opts.transport_desc), theme::AMBAR),
-                    LinkState::Connecting => tg(ui, theme::Tag::Wait, "ble", "connecting", theme::AMBAR),
-                    LinkState::Reconnecting { attempt, reason } => tg(ui, theme::Tag::Fail, "ble", &format!("retry {attempt}: {reason}"), theme::ROJO),
-                }
-                match &self.status {
-                    Some((host, hid, leds, sd, mode, boot)) => {
-                        tg(ui, if *host { theme::Tag::Ok } else { theme::Tag::Wait }, "usb", if *host { "" } else { "wait" }, theme::CIAN);
-                        tg(ui, if *hid { theme::Tag::Ok } else if mode.as_deref() == Some("A") { theme::Tag::Na } else { theme::Tag::Wait }, "hid", "", theme::CIAN);
-                        tg(ui, if *sd { theme::Tag::Ok } else if mode.as_deref() == Some("B") { theme::Tag::Na } else { theme::Tag::Fail }, "sd", if *sd { "" } else { "no card" }, theme::ROJO);
-                        if *boot {
-                            ui.label(egui::RichText::new(t("bar.bios")).color(theme::AMBAR));
-                        }
-                        let led = |on: bool, n: &str| egui::RichText::new(n).color(if on { theme::AMBAR } else { theme::GRIS });
-                        ui.label(led(leds & 1 != 0, "Num"));
-                        ui.label(led(leds & 2 != 0, "Caps"));
-                        ui.label(led(leds & 4 != 0, "Scroll"));
-                    }
-                    None => {
-                        tg(ui, theme::Tag::Wait, "usb", "?", theme::AMBAR);
-                    }
-                }
-                // línea compacta; el detalle (latencias, edad del cuadro, contadores) va en el tooltip
-                ui.separator();
-                let rtt = self.rtt_us.map(|r| format!(" · {:.0} ms", r as f64 / 1000.0)).unwrap_or_default();
-                let errs = ERRORS.load(Relaxed);
-                let ws = riotkvm_core::latency::snapshot();
-                let mut det = tf!(
-                    "bar.stats",
-                    self.vsize.0, self.vsize.1, format!("{:.1}", self.age_ms), format!("{:.1}", self.age_end_ms), format!("{:.1}", self.dec_ms),
-                    self.video.latest.dropped.load(std::sync::atomic::Ordering::Relaxed),
-                    KEYS.load(Relaxed), BUTTONS.load(Relaxed), MOVES.load(Relaxed), errs, if self.hook_ok { "ok" } else { "NO" }, dlog::HOOK_SEEN.load(Relaxed)
-                );
-                if let Some(r) = self.rtt_us {
-                    det.push_str(&format!("\nRTT {:.1} ms", r as f64 / 1000.0));
-                }
-                if ws.writes > 0 {
-                    det.push_str(&format!("\n{} p50 {:.1} p99 {:.1} ms (n {}) · write {:.2} ms", t("bar.ev_write"), ws.ev_p50_ms, ws.ev_p99_ms, ws.ev_n, ws.write_avg_ms));
-                }
-                ui.label(format!("{}p {:.0} fps{rtt}", self.vsize.1, self.fps)).on_hover_text(det);
-                if errs > 0 {
-                    ui.colored_label(theme::ROJO, format!("err {errs}"));
-                }
-                if !self.captured {
-                    ui.separator();
-                    ui.label(egui::RichText::new(t("bar.click_to_capture")).color(theme::GRIS));
-                }
-                if let Some((m, t, err)) = &self.note {
-                    if t.elapsed() < Duration::from_secs(25) {
-                        ui.separator();
-                        ui.colored_label(if *err { theme::AMBAR } else { theme::VERDE }, m.as_str());
-                    }
-                }
-                if let Some((label, done, total)) = &self.job {
-                    ui.separator();
-                    if *total > 0 {
-                        ui.label(format!("{label}: {done}/{total}"));
-                    } else {
-                        ui.label(label.as_str());
-                    }
-                    if ui.small_button(t("bar.cancel_esc")).clicked() {
-                        action = Some(Action::StopJob);
-                    }
-                }
-                if let Some((m, t)) = &self.dev_err {
-                    if t.elapsed() < Duration::from_secs(6) {
-                        ui.separator();
-                        ui.colored_label(theme::ROJO, m.as_str());
-                    }
-                }
-            });
-        });
-
-        // ---- vídeo
-        let mut img_rect = Rect::NOTHING;
-        let (mut hov, mut clicked) = (false, false);
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::BLACK)).show(ui, |ui| {
-            let avail = ui.available_rect_before_wrap();
-            let resp = ui.allocate_rect(avail, Sense::click_and_drag());
-            if let Some(t) = &self.tex {
-                let (vw, vh) = (self.vsize.0.max(1) as f32, self.vsize.1.max(1) as f32);
-                let s = (avail.width() / vw).min(avail.height() / vh);
-                img_rect = Rect::from_center_size(avail.center(), Vec2::new(vw * s, vh * s));
-                ui.painter().image(t.id(), img_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                if self.captured {
-                    // marco verde mientras hay captura (el atajo para soltar ya está en la barra inferior)
-                    ui.painter().rect_stroke(img_rect, 0.0, egui::Stroke::new(2.0, theme::VERDE), egui::StrokeKind::Inside);
-                }
-            } else {
-                img_rect = avail;
-                let msg = self.video.latest.error().map(|e| tf!("vid.none_err", e)).unwrap_or_else(|| t("vid.waiting").into());
-                ui.painter().text(avail.center(), egui::Align2::CENTER_CENTER, msg, egui::FontId::proportional(18.0), Color32::GRAY);
-            }
-            hov = resp.hovered();
-            clicked = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) && img_rect.contains(ui.input(|i| i.pointer.interact_pos()).unwrap_or(Pos2::ZERO));
-        });
-        // ---- ventana "Escribir texto" y confirmación de pegados largos
-        if self.paste_win {
-            let mut open = true;
-            let mut text = std::mem::take(&mut self.paste_text);
-            egui::Window::new(t("pw.title")).id(egui::Id::unique("paste-win")).open(&mut open).default_width(460.0).resizable(true).show(&ctx, |ui| {
-                ui.label(tf!("pw.layout", if self.paste.physical { t("pw.us_physical") } else { self.layout.as_str() }, if self.paste.physical { "BIOS" } else { t("pw.server") }));
-                let alto = (ui.available_height() - 32.0).max(120.0); // el cuadro crece con la ventana
-                ui.add_sized([ui.available_width(), alto], egui::TextEdit::multiline(&mut text).desired_rows(8));
-                ui.horizontal(|ui| {
-                    ui.label(tf!("pw.chars", text.chars().count()));
-                    if ui.button(t("pw.type")).clicked() {
-                        action = Some(Action::PasteWinText);
-                    }
-                    if ui.button(t("pw.clear")).clicked() {
-                        text.clear();
-                    }
-                });
-            });
-            self.paste_text = text;
-            self.paste_win = open;
-        }
-        if let Some(p) = &self.pending {
-            let n = p.text.chars().count();
-            let lines = p.text.lines().count();
-            let est = n as f32 * self.paste.per_key_ms as f32 / 1000.0;
-            let preview: String = p.text.chars().take(200).collect();
-            let mut bads: Vec<char> = Vec::new();
-            for c in &p.bad {
-                if !bads.contains(c) && bads.len() < 8 {
-                    bads.push(*c);
-                }
-            }
-            egui::Window::new(t("cp.title")).id(egui::Id::unique("confirm-paste")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(&ctx, |ui| {
-                ui.label(tf!("cp.summary", n, lines, p.layout, format!("{est:.0}")));
-                if !p.bad.is_empty() {
-                    ui.colored_label(theme::AMBAR, tf!("cp.bad", p.bad.len(), bads.iter().map(|c| if c.is_control() { format!("U+{:04X}", *c as u32) } else { c.to_string() }).collect::<Vec<_>>().join(" ")));
-                }
-                ui.add(egui::Label::new(egui::RichText::new(preview).monospace().weak()).wrap());
-                ui.horizontal(|ui| {
-                    if ui.button(t("cp.type")).clicked() {
-                        action = Some(Action::ConfirmPaste);
-                    }
-                    if ui.button(t("w.cancel")).clicked() {
-                        action = Some(Action::CancelPending);
-                    }
-                });
-            });
-        }
-        // ---- ventana de Ajustes (settings.rs)
-        let info = crate::settings::Info { layout: &self.layout, mouse_abs: self.mode == MouseMode::Absolute, paste_chord: self.opts.paste_chord.label(), transport: &self.opts.transport_desc };
-        match self.settings.show(&ctx, &info) {
-            Some(crate::settings::Change::Layout(n)) => self.set_layout(n),
-            Some(crate::settings::Change::Opts(o, msg)) => {
-                self.send(Cmd::SetOpts(o));
-                self.note(msg, false);
-            }
-            Some(crate::settings::Change::Led(l)) => self.send(Cmd::SetLed(l)),
-            Some(crate::settings::Change::Lang) => ctx.send_viewport_cmd(egui::ViewportCommand::Title(t("app.title").into())),
-            None => {}
-        }
-        self.tools.show(&ctx);
-        if let Some(n) = self.tools.take_rename() {
-            self.send(Cmd::SetName(n));
-        }
+        self.confirm_paste(&ctx, &mut action);
         if self.paste != paste_before {
             self.paste.save();
         }
         if let Some(a) = action.take() {
             self.apply_action(a);
         }
-        self.handle_input(&ctx, img_rect, hov, clicked);
+        self.handle_input(&ctx, img_rect, hov, clicked && !self.palette);
 
         // ---- verificación automática (--shot / --exit-after)
         if let Some((delay, path)) = self.opts.shot.clone() {
@@ -1341,4 +1080,736 @@ fn grab_mode(on: bool) -> egui::CursorGrab {
     } else {
         egui::CursorGrab::Confined
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Ventana v2 (docs/DESIGN.md §8): barra superior · pestaña y marco del vídeo · barra de estado · cajón lateral.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Atajos que se muestran como teclas dibujadas.
+const ESC_KEYS: &[&str] = &["Ctrl", "Shift", "F12"];
+const STOP_KEYS: &[&str] = &["Ctrl", "Shift", "F11"];
+
+fn vsep(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 26.0), Sense::hover());
+    ui.painter().rect_filled(r, 0.0, theme::tk().line);
+}
+
+/// Qué enseña la pestaña encima del vídeo.
+struct TabInfo {
+    color: Color32,
+    /// Relleno amarillo (espera) en vez de tinte.
+    warn: bool,
+    neutral: bool,
+    title: String,
+    sub: String,
+}
+
+impl App {
+    /// Modo de ratón efectivo según la preferencia y la BIOS; lo cambia en caliente si toca.
+    fn auto_mouse(&mut self, ctx: &egui::Context) {
+        let boot = self.status.as_ref().map(|s| s.5).unwrap_or(false);
+        let want = match self.mouse_pref {
+            MousePref::Auto => {
+                if boot {
+                    MouseMode::Relative
+                } else {
+                    MouseMode::Absolute
+                }
+            }
+            MousePref::Abs => MouseMode::Absolute,
+            MousePref::Rel => MouseMode::Relative,
+        };
+        if want != self.mode {
+            self.switch_mouse(ctx, want);
+            if self.mouse_pref == MousePref::Auto {
+                self.note(if boot { t("n.mouse_auto_bios") } else { t("n.mouse_auto_abs") }, false);
+            }
+        }
+    }
+
+    fn switch_mouse(&mut self, ctx: &egui::Context, m: MouseMode) {
+        self.mode = m;
+        dlog!("modo de ratón -> {:?} (captura={})", self.mode, self.captured);
+        if self.captured {
+            // cambio en caliente: se sueltan botones y se reajusta el cursor local
+            self.send(Cmd::ReleaseAll);
+            self.held = 0;
+            self.rel_acc = Vec2::ZERO;
+            let rel = self.mode == MouseMode::Relative;
+            ctx.send_viewport_cmd(egui::ViewportCommand::CursorVisible(!rel));
+            ctx.send_viewport_cmd(egui::ViewportCommand::CursorGrab(grab_mode(rel)));
+        }
+    }
+
+    fn set_mouse_pref(&mut self, ctx: &egui::Context, p: MousePref) {
+        if p == self.mouse_pref {
+            return;
+        }
+        self.mouse_pref = p;
+        p.save();
+        self.note(tf!("n.mouse", match p {
+            MousePref::Auto => t("m.auto_t"),
+            MousePref::Abs => t("m.abs_t"),
+            MousePref::Rel => t("m.rel_t"),
+        }), false);
+        self.auto_mouse(ctx);
+    }
+
+    fn toggle_drawer(&mut self, d: Drawer) {
+        self.drawer = if self.drawer == Some(d) { None } else { Some(d) };
+        self.palette = false;
+    }
+
+    fn linked(&self) -> bool {
+        matches!(self.link, LinkState::Connected { .. })
+    }
+
+    // ---- barra superior: marca · Capturar · ratón · acciones
+    fn top_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, action: &mut Option<Action>) -> Option<crate::share::Act> {
+        let k = theme::tk();
+        let mode_letter = self.status.as_ref().and_then(|s| s.4.clone());
+        let (mode_name, mode_col) = theme::mode_style(mode_letter.as_deref());
+        let turn = self.share.turn();
+        let mut act = None;
+        egui::Panel::top("head")
+            .exact_size(58.0)
+            .frame(egui::Frame::new().fill(k.surface).inner_margin(egui::Margin::symmetric(14, 0)).stroke(egui::Stroke::new(1.0, if k.hacker { mode_col } else { k.line })))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    // marca: calavera del LCD en hacker; en claro/oscuro la misma calavera en trazo, con los ojos del color del modo
+                    if k.hacker {
+                        if let Some(t) = &self.skull {
+                            ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::splat(24.0)));
+                        }
+                    } else {
+                        let r = icons::show(ui, Icon::Skull, 24.0, k.ink).rect;
+                        let s = r.width() / 24.0;
+                        for x in [8.0, 13.0] {
+                            ui.painter().rect_filled(Rect::from_min_size(r.min + Vec2::new(x * s, 10.0 * s), Vec2::splat(3.0 * s)), 0.0, mode_col);
+                        }
+                    }
+                    ui.label(egui::RichText::new("RiotKVM").font(theme::bold(16.0)).color(k.ink));
+                    if k.hacker {
+                        if let Some(t) = self.mode_icons.iter().find(|(n, _)| *n == mode_name).map(|(_, t)| t) {
+                            ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::splat(20.0)));
+                        }
+                    }
+                    let mode_label = match mode_letter.as_deref() {
+                        Some(l) if k.hacker => format!("{l} · {mode_name}"),
+                        Some(_) => tf!("top.mode", title_case(mode_name)),
+                        None => t("top.mode_none").to_string(),
+                    };
+                    kit::tip(kit::chip(ui, &mode_label, mode_col), t("tip.mode_t"), t("tip.mode_d"), &[], "");
+                    vsep(ui);
+
+                    // Capturar / Soltar / Tomar control
+                    let agent = matches!(turn, Some(crate::share::Turn::Agent { .. }));
+                    let r = if agent {
+                        let r = kit::Btn::new(t("b.take")).kind(kit::Kind::Fill(k.agent, k.on_agent)).icon(Icon::Hand).large().min_width(150.0).show(ui);
+                        kit::tip(r, t("tip.take_t"), t("tip.take_d"), STOP_KEYS, t("tip.stop_note"))
+                    } else if self.captured {
+                        let r = kit::Btn::new(t("b.release")).kind(kit::Kind::Fill(k.cap, k.on_cap)).icon(Icon::Release).large().keys(ESC_KEYS).min_width(150.0).show(ui);
+                        kit::tip(r, t("tip.release_t"), t("tip.release_d"), ESC_KEYS, t("tip.shortcut"))
+                    } else if !self.linked() {
+                        let r = kit::Btn::new(t("b.nolink")).icon(Icon::Broken).large().enabled(false).min_width(150.0).show(ui);
+                        kit::tip(r, t("tip.nolink_t"), t("tip.nolink_d"), &[], "")
+                    } else {
+                        let r = kit::Btn::primary(t("b.capture")).icon(Icon::Capture).large().min_width(150.0).show(ui);
+                        kit::tip(r, t("tip.capture_t"), t("tip.capture_d"), ESC_KEYS, t("tip.esc_note"))
+                    };
+                    if r.clicked() {
+                        if agent {
+                            act = Some(self.share.take());
+                            self.set_capture(ctx, true);
+                        } else {
+                            let on = !self.captured;
+                            self.set_capture(ctx, on);
+                        }
+                    }
+
+                    // ratón: siempre a la vista (RiotKVM aún no es robusto)
+                    let eff = if self.mode == MouseMode::Absolute { "abs" } else { "rel" };
+                    let items = [
+                        (None, t("m.auto").to_string(), if self.mouse_pref == MousePref::Auto { Some(eff.to_string()) } else { None }),
+                        (Some(Icon::Abs), "Abs".to_string(), None),
+                        (Some(Icon::Rel), "Rel".to_string(), None),
+                    ];
+                    let sel = match self.mouse_pref {
+                        MousePref::Auto => 0,
+                        MousePref::Abs => 1,
+                        MousePref::Rel => 2,
+                    };
+                    let (picked, resps) = kit::segmented(ui, Some((Icon::Mouse, t("top.mouse"))), &items, sel);
+                    for (i, r) in resps.into_iter().enumerate() {
+                        let (ti, d) = [("m.auto_t", "m.auto_d"), ("m.abs_t", "m.abs_d"), ("m.rel_t", "m.rel_d")][i];
+                        kit::tip(r, t(ti), t(d), &[], "");
+                    }
+                    if let Some(i) = picked {
+                        self.set_mouse_pref(ctx, [MousePref::Auto, MousePref::Abs, MousePref::Rel][i]);
+                    }
+                    vsep(ui);
+
+                    // acciones: con poco ancho se quedan en icono (el nombre sigue en la explicación)
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let agent_on = self.share.enabled();
+                    let full_w = if k.hacker { 520.0 } else { 600.0 } + if agent_on { 110.0 } else { 0.0 };
+                    let compact = ui.available_width() < full_w;
+                    let icon = |i: Icon| if k.hacker && !compact { None } else { Some(i) };
+                    let lbl = |s: String| if compact { String::new() } else { s };
+                    let r = kit::Btn::ghost(lbl(if k.hacker { "> teclas".to_string() } else { t("nav.keys").to_string() }), self.palette).icon_opt(icon(Icon::Keys)).show(ui);
+                    if kit::tip(r, t("nav.keys_t"), t("tip.keys"), &[], "").clicked() {
+                        self.palette = !self.palette;
+                        self.pal_q.clear();
+                        if self.palette {
+                            self.set_capture(ctx, false);
+                        }
+                    }
+                    let chord = self.opts.paste_chord.label();
+                    let chord_keys: Vec<&str> = chord.split('+').collect();
+                    let r = kit::Btn::ghost(lbl(t("paste.menu").into()), self.drawer == Some(Drawer::Paste)).icon_opt(icon(Icon::Paste)).show(ui);
+                    if kit::tip(r, t("pw.title"), t("tip.paste"), if self.opts.paste_chord == hook::PasteChord::Off { &[] } else { &chord_keys }, t("tip.paste_note")).clicked() {
+                        self.toggle_drawer(Drawer::Paste);
+                    }
+                    let r = kit::Btn::ghost(lbl(t("vid.menu").into()), self.drawer == Some(Drawer::Video)).icon_opt(icon(Icon::Video)).show(ui);
+                    if kit::tip(r, t("vid.menu"), t("tip.video"), &[], "").clicked() {
+                        self.toggle_drawer(Drawer::Video);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let r = kit::Btn::ghost(lbl(t("top.tools").into()), self.drawer == Some(Drawer::Tools)).icon_opt(icon(Icon::Tools)).show(ui);
+                        if kit::tip(r, t("top.tools"), t("top.tools_tip"), &[], "").clicked() {
+                            self.toggle_drawer(Drawer::Tools);
+                        }
+                        let r = kit::Btn::ghost(lbl(t("top.settings").into()), self.drawer == Some(Drawer::Settings)).icon_opt(icon(Icon::Settings)).show(ui);
+                        if kit::tip(r, t("top.settings"), t("tip.settings"), &[], "").clicked() {
+                            self.toggle_drawer(Drawer::Settings);
+                        }
+                        if agent_on {
+                            let r = kit::Btn::ghost(lbl(t("sh.menu").into()), self.drawer == Some(Drawer::Agent)).icon_opt(icon(Icon::Agent)).show(ui);
+                            if kit::tip(r, t("sh.menu"), t("tip.agent"), STOP_KEYS, t("tip.stop_note")).clicked() {
+                                self.toggle_drawer(Drawer::Agent);
+                            }
+                        }
+                    });
+                    let _ = action;
+                });
+            });
+        act
+    }
+
+    fn tab_info(&self, turn: &Option<crate::share::Turn>) -> TabInfo {
+        let k = theme::tk();
+        use crate::share::Turn;
+        let mk = |color, warn, neutral, title: String, sub: String| TabInfo { color, warn, neutral, title, sub };
+        match turn {
+            Some(Turn::Agent { name, last }) => mk(k.agent, false, false, tf!("tab.agent", name), last.clone().map(|l| tf!("tab.last", l)).unwrap_or_default()),
+            Some(Turn::You { stopped: true, .. }) => mk(k.err, false, false, t("tab.stopped").into(), t("tab.stopped_sub").into()),
+            Some(Turn::You { stopped: false, .. }) => mk(if self.captured { k.cap } else { k.neutral }, false, !self.captured, t("tab.you").into(), t("tab.you_sub").into()),
+            None if self.captured => {
+                let kbd = if self.hook_ok { t("bar.kbd_full") } else { t("bar.kbd_limited") };
+                let m = if self.mode == MouseMode::Absolute { "abs" } else { "rel" };
+                mk(k.cap, false, false, t("tab.captured").into(), tf!("tab.captured_sub", kbd, m))
+            }
+            None if !self.linked() => {
+                let sub = match &self.link {
+                    LinkState::Reconnecting { attempt, reason } => tf!("tab.retry", attempt, reason),
+                    LinkState::Connecting => t("tab.connecting").into(),
+                    _ => tf!("tab.searching", self.opts.transport_desc),
+                };
+                mk(k.warn_fill, true, false, t("tab.nolink").into(), sub)
+            }
+            None => mk(k.neutral, false, true, t("tab.free").into(), t("tab.free_sub").into()),
+        }
+    }
+
+    // ---- vídeo con su pestaña de estado; devuelve (rect de la imagen, hover, clic, acción del turno)
+    fn video_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> (Rect, bool, bool, Option<crate::share::Act>) {
+        let k = theme::tk();
+        let turn = self.share.turn();
+        let tab = self.tab_info(&turn);
+        let mut act = None;
+        let mut img_rect = Rect::NOTHING;
+        let (mut hov, mut clicked) = (false, false);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(k.bg).inner_margin(egui::Margin { left: 16, right: 16, top: 12, bottom: 12 })).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // pestaña
+            ui.horizontal(|ui| {
+                let (bg, fg) = if k.hacker {
+                    (tab.color, theme::NEGRO)
+                } else if tab.warn {
+                    (k.warn_fill, k.on_warn_fill)
+                } else if tab.neutral {
+                    (theme::tint(k.neutral), k.ink)
+                } else {
+                    (theme::tint(tab.color), tab.color)
+                };
+                let cr = egui::CornerRadius { nw: k.r, ne: k.r, sw: 0, se: 0 };
+                egui::Frame::new().fill(bg).corner_radius(cr).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if !k.hacker {
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 4.0, fg);
+                    }
+                    ui.label(egui::RichText::new(theme::case(&tab.title)).font(theme::bold(12.0)).color(fg));
+                    if !tab.sub.is_empty() {
+                        ui.label(egui::RichText::new(&tab.sub).size(12.0).color(fg.gamma_multiply(0.85)));
+                    }
+                    match &turn {
+                        Some(crate::share::Turn::Agent { .. }) => {
+                            let stop = if k.hacker { kit::Kind::Fill(theme::NEGRO, k.err) } else { kit::Kind::Fill(k.err, if theme::current() == theme::Theme::Claro { Color32::WHITE } else { k.bg }) };
+                            let r = kit::Btn::new(t("sh.stop")).kind(stop).small().keys(STOP_KEYS).show(ui);
+                            if kit::tip(r, t("sh.stop"), &tf!("sh.stop_tip", crate::share::STOP_HELP), &[], "").clicked() {
+                                act = Some(self.share.stop());
+                            }
+                            if kit::Btn::new(t("sh.take")).small().show(ui).clicked() {
+                                act = Some(self.share.take());
+                                self.set_capture(ctx, true);
+                            }
+                        }
+                        Some(crate::share::Turn::You { private, .. }) => {
+                            let r = kit::Btn::new(t("sh.give")).kind(kit::Kind::Fill(k.agent, k.on_agent)).small().show(ui);
+                            if kit::tip(r, t("sh.give"), t("sh.give_tip"), &[], "").clicked() {
+                                act = Some(self.share.give_back());
+                            }
+                            if *private {
+                                kit::warn_badge(ui, t("sh.private_on"));
+                            }
+                        }
+                        None if self.captured => {
+                            kit::keycaps(ui, ESC_KEYS, fg);
+                            ui.label(egui::RichText::new(t("tab.release")).size(12.0).color(fg));
+                        }
+                        None => {}
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let info = self.video.latest.info();
+                    ui.label(egui::RichText::new(if info.is_empty() { self.video.desc.clone() } else { info }).size(11.0).color(k.dim));
+                });
+            });
+            // marco del vídeo: su color dice quién manda
+            let avail = ui.available_rect_before_wrap();
+            let resp = ui.allocate_rect(avail, Sense::click_and_drag());
+            let cr = egui::CornerRadius { nw: 0, ne: k.rl, sw: k.rl, se: k.rl };
+            let frame_col = if tab.neutral && !k.hacker { k.line_strong } else { tab.color };
+            ui.painter().rect_filled(avail, cr, k.video_bg);
+            let inner = avail.shrink(2.0);
+            if let Some(tex) = &self.tex {
+                let (vw, vh) = (self.vsize.0.max(1) as f32, self.vsize.1.max(1) as f32);
+                let s = (inner.width() / vw).min(inner.height() / vh);
+                img_rect = Rect::from_center_size(inner.center(), Vec2::new(vw * s, vh * s));
+                ui.painter().image(tex.id(), img_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            } else {
+                img_rect = inner;
+                let msg = self.video.latest.error().map(|e| tf!("vid.none_err", e)).unwrap_or_else(|| t("vid.waiting").into());
+                kit::center_text(ui.painter(), inner.center() - Vec2::new(0.0, 12.0), &msg, 18.0, k.dim);
+                kit::center_text(ui.painter(), inner.center() + Vec2::new(0.0, 16.0), t("vid.blind"), 13.0, k.dim);
+            }
+            ui.painter().rect_stroke(avail, cr, egui::Stroke::new(2.0, frame_col), egui::StrokeKind::Inside);
+            hov = resp.hovered();
+            clicked = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) && img_rect.contains(ui.input(|i| i.pointer.interact_pos()).unwrap_or(Pos2::ZERO));
+            if !self.captured && hov && self.linked() {
+                ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+        });
+        (img_rect, hov, clicked, act)
+    }
+
+    // ---- barra de estado: cadena de enlace · sd · LEDs · cifras · trabajo · avisos
+    fn status_bar(&mut self, ui: &mut egui::Ui, action: &mut Option<Action>) {
+        let k = theme::tk();
+        egui::Panel::bottom("status")
+            .exact_size(36.0)
+            .frame(egui::Frame::new().fill(k.surface).inner_margin(egui::Margin::symmetric(16, 0)).stroke(egui::Stroke::new(1.0, k.line)))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    #[derive(Clone, Copy)]
+                    enum St {
+                        Ok,
+                        Wait,
+                        Off,
+                    }
+                    let link = match &self.link {
+                        LinkState::Connected { .. } => St::Ok,
+                        LinkState::Reconnecting { .. } | LinkState::Searching | LinkState::Connecting => St::Wait,
+                    };
+                    let (host, hid) = self.status.as_ref().map(|s| (s.0, s.1)).unwrap_or((false, false));
+                    let usb = if !self.linked() { St::Off } else if host { St::Ok } else { St::Wait };
+                    let hid_st = if !self.linked() || !host { St::Off } else if hid { St::Ok } else { St::Wait };
+                    let hdmi = if self.tex.is_some() { St::Ok } else { St::Wait };
+                    let ble_label = match &self.link {
+                        LinkState::Connected { name, .. } => self.tools.dongle_name().unwrap_or(name).to_string(),
+                        LinkState::Reconnecting { attempt, .. } => tf!("st.retry", attempt),
+                        _ => self.opts.transport_desc.clone(),
+                    };
+                    let nodes = [("mac".to_string(), St::Ok), (ble_label, link), ("usb".into(), usb), ("hid".into(), hid_st), ("hdmi".into(), hdmi)];
+                    let chain = ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        for (n, (label, st)) in nodes.iter().enumerate() {
+                            let (col, filled) = match st {
+                                St::Ok => (k.ok, true),
+                                St::Wait => (k.warn_fill, true),
+                                St::Off => (k.off, false),
+                            };
+                            if n > 0 {
+                                let (r, _) = ui.allocate_exact_size(Vec2::new(26.0, 12.0), Sense::hover());
+                                let lc = if matches!(st, St::Ok) { k.ok_line } else { k.off };
+                                ui.painter().hline(r.x_range().shrink(5.0), r.center().y, egui::Stroke::new(1.0, lc));
+                            }
+                            let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 12.0), Sense::hover());
+                            kit::dot(ui.painter(), r.center(), col, filled);
+                            ui.label(egui::RichText::new(label).size(12.0).color(if matches!(st, St::Off) { k.dim } else { k.ink }));
+                        }
+                    });
+                    kit::tip(chain.response, t("st.chain_t"), t("st.chain_d"), &[], "");
+                    ui.add_space(10.0);
+                    if let Some((_, _, leds, sd, mode, boot)) = &self.status {
+                        // la SD solo es un fallo en los modos que la usan (A Cargo, C Full); en Boarding o sin modo, «no aplica»
+                        let sd_txt = if *sd { ("sd".to_string(), k.ink) } else if matches!(mode.as_deref(), Some("A") | Some("C")) { (t("st.sd_none").into(), k.err) } else { ("sd —".into(), k.dim) };
+                        ui.label(egui::RichText::new(sd_txt.0).size(12.0).color(sd_txt.1));
+                        if *boot {
+                            kit::warn_badge(ui, t("bar.bios"));
+                        }
+                        ui.add_space(6.0);
+                        for (bit, n) in [(1u8, "Num"), (2, "Caps"), (4, "Scroll")] {
+                            kit::keycaps(ui, &[n], if leds & bit != 0 { k.led_on } else { k.off });
+                        }
+                    }
+                    ui.add_space(10.0);
+                    let rtt = self.rtt_us.map(|r| format!(" · {:.0} ms", r as f64 / 1000.0)).unwrap_or_default();
+                    let errs = ERRORS.load(Relaxed);
+                    let ws = riotkvm_core::latency::snapshot();
+                    let mut det = tf!(
+                        "bar.stats",
+                        self.vsize.0, self.vsize.1, format!("{:.1}", self.age_ms), format!("{:.1}", self.age_end_ms), format!("{:.1}", self.dec_ms),
+                        self.video.latest.dropped.load(std::sync::atomic::Ordering::Relaxed),
+                        KEYS.load(Relaxed), BUTTONS.load(Relaxed), MOVES.load(Relaxed), errs, if self.hook_ok { "ok" } else { "NO" }, dlog::HOOK_SEEN.load(Relaxed)
+                    );
+                    if let Some(r) = self.rtt_us {
+                        det.push_str(&format!("\nRTT {:.1} ms", r as f64 / 1000.0));
+                    }
+                    if ws.writes > 0 {
+                        det.push_str(&format!("\n{} p50 {:.1} p99 {:.1} ms (n {}) · write {:.2} ms", t("bar.ev_write"), ws.ev_p50_ms, ws.ev_p99_ms, ws.ev_n, ws.write_avg_ms));
+                    }
+                    ui.label(egui::RichText::new(format!("{}p · {:.0} fps{rtt}", self.vsize.1, self.fps)).size(12.0).color(k.dim)).on_hover_text(det);
+                    if errs > 0 {
+                        ui.label(egui::RichText::new(format!("err {errs}")).size(12.0).color(k.err));
+                    }
+                    if let Some((label, done, total)) = self.job.clone() {
+                        ui.add_space(10.0);
+                        if total > 0 {
+                            ui.add(egui::ProgressBar::new(done as f32 / total as f32).desired_width(90.0).desired_height(6.0));
+                            ui.label(egui::RichText::new(format!("{label} {done}/{total}")).size(12.0));
+                        } else {
+                            ui.spinner();
+                            ui.label(egui::RichText::new(label).size(12.0));
+                        }
+                        if kit::Btn::new(t("bar.cancel_esc")).small().show(ui).clicked() {
+                            *action = Some(Action::StopJob);
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some((m, at)) = &self.dev_err {
+                            if at.elapsed() < Duration::from_secs(6) {
+                                ui.label(egui::RichText::new(m.as_str()).size(12.0).color(k.err));
+                                return;
+                            }
+                        }
+                        if let Some((m, at, err)) = &self.note {
+                            if at.elapsed() < Duration::from_secs(25) {
+                                let (r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                                ui.label(egui::RichText::new(m.as_str()).size(12.0).color(if *err { k.ink } else { k.ok }));
+                                kit::dot(ui.painter(), r.center(), if *err { k.warn_fill } else { k.ok }, true);
+                            }
+                        }
+                    });
+                });
+            });
+    }
+
+    // ---- cajón lateral
+    fn drawer_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, d: Drawer, action: &mut Option<Action>) {
+        let k = theme::tk();
+        let title = match d {
+            Drawer::Video => t("vid.menu"),
+            Drawer::Paste => t("pw.title"),
+            Drawer::Agent => t("sh.menu"),
+            Drawer::Settings => t("top.settings"),
+            Drawer::Tools => t("top.tools"),
+        };
+        let mut close = false;
+        egui::Panel::right("drawer")
+            .exact_size(400.0)
+            .resizable(false)
+            .frame(egui::Frame::new().fill(k.surface).inner_margin(egui::Margin { left: 18, right: 14, top: 12, bottom: 12 }).stroke(egui::Stroke::new(1.0, if k.hacker { k.accent } else { k.line })))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(theme::case(title)).font(theme::bold(15.0)).color(k.ink));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if kit::Btn::ghost("", false).icon(Icon::Close).show(ui).on_hover_text(t("w.close")).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.separator();
+                ui.add_space(4.0);
+                match d {
+                    Drawer::Video => self.video_body(ui),
+                    Drawer::Paste => self.paste_body(ui, action),
+                    Drawer::Agent => self.share.body(ui),
+                    Drawer::Settings => {
+                        let info = crate::settings::Info { layout: &self.layout, mouse_abs: self.mode == MouseMode::Absolute, mouse_pref: self.mouse_pref, paste_chord: self.opts.paste_chord.label(), transport: &self.opts.transport_desc };
+                        match self.settings.body(ui, ctx, &info) {
+                            Some(crate::settings::Change::Layout(n)) => self.set_layout(n),
+                            Some(crate::settings::Change::Opts(o, msg)) => {
+                                self.send(Cmd::SetOpts(o));
+                                self.note(msg, false);
+                            }
+                            Some(crate::settings::Change::Led(l)) => self.send(Cmd::SetLed(l)),
+                            Some(crate::settings::Change::Lang) => ctx.send_viewport_cmd(egui::ViewportCommand::Title(t("app.title").into())),
+                            Some(crate::settings::Change::Mouse(p)) => self.set_mouse_pref(ctx, p),
+                            None => {}
+                        }
+                    }
+                    Drawer::Tools => {
+                        self.tools.body(ui, ctx);
+                        if let Some(n) = self.tools.take_rename() {
+                            self.send(Cmd::SetName(n));
+                        }
+                    }
+                }
+            });
+        if close || ctx.input(|i| i.key_pressed(Key::Escape)) && !self.captured && !self.palette && self.job.is_none() {
+            if !(d == Drawer::Tools && self.tools.busy()) {
+                self.drawer = None;
+            }
+        }
+    }
+
+    fn video_body(&mut self, ui: &mut egui::Ui) {
+        let k = theme::tk();
+        kit::section(ui, t("vid.source"));
+        let mut pick_src: Option<String> = None;
+        let auto = self.src_pref == "auto" || self.src_pref.is_empty();
+        if kit::option_card(ui, auto, k.accent, t("vid.auto"), "", |ui| {
+            icons::show(ui, Icon::Video, 18.0, if auto { k.accent } else { k.dim });
+        })
+        .clicked()
+        {
+            pick_src = Some("auto".into());
+        }
+        for d in self.devices.clone() {
+            let on = self.src_pref.eq_ignore_ascii_case(&d.name);
+            let desc = format!("{}{}{}", if d.node.is_empty() { String::new() } else { format!("[{}]", d.node) }, if d.capture_card { t("vid.card") } else { "" }, if d.virtual_cam { " (virtual)" } else { "" });
+            if kit::option_card(ui, on, k.accent, &d.name, desc.trim(), |ui| {
+                icons::show(ui, Icon::Video, 18.0, if on { k.accent } else { k.dim });
+            })
+            .clicked()
+            {
+                pick_src = Some(d.name.clone());
+            }
+        }
+        let none = self.src_pref == "none";
+        if kit::option_card(ui, none, k.accent, t("vid.none"), "", |ui| {
+            icons::show(ui, Icon::Close, 18.0, if none { k.accent } else { k.dim });
+        })
+        .clicked()
+        {
+            pick_src = Some("none".into());
+        }
+        let r = kit::Btn::new(t("vid.refresh")).small().show(ui);
+        if kit::tip(r, t("vid.refresh"), t("vid.refresh_tip"), &[], "").clicked() {
+            self.refresh_devices();
+            if self.video.latest.error().map(|e| e.contains("se detienen los reintentos")).unwrap_or(false) {
+                let p = if self.src_pref.is_empty() { "auto".to_string() } else { self.src_pref.clone() };
+                self.select_source(&p);
+            }
+        }
+        ui.add_space(8.0);
+        kit::section(ui, t("vid.res"));
+        let avail: Vec<(String, u32, u32, u32)> = if self.modes.is_empty() {
+            VIDEO_MODES.iter().map(|m| (t_or(m.0).to_string(), m.1, m.2, m.3)).collect()
+        } else {
+            self.modes.iter().map(|(w, h, f)| (format!("{w}x{h} · {f} fps{}", if (*w, *h, *f) == (1280, 720, 60) { t("vid.low_lat") } else { "" }), *w, *h, *f)).collect()
+        };
+        let mut pick: Option<(u32, u32, u32)> = None;
+        for (label, w, h, fps) in &avail {
+            let on = (*w, *h, *fps) == (self.video.mode.w, self.video.mode.h, self.video.mode.fps);
+            if kit::option_card(ui, on, k.accent, label, "", |_| {}).clicked() && !on {
+                pick = Some((*w, *h, *fps));
+            }
+        }
+        if let Some(p) = pick_src {
+            self.select_source(&p);
+        }
+        if let Some((w, h, fps)) = pick {
+            save_video_mode(w, h, fps);
+            let mode = Mode { w, h, fps, format: "mjpeg".into() };
+            self.video.restart(mode);
+            self.tex = None;
+            self.vsize = (0, 0);
+        }
+    }
+
+    fn paste_body(&mut self, ui: &mut egui::Ui, action: &mut Option<Action>) {
+        let k = theme::tk();
+        let chord = self.opts.paste_chord.label();
+        let chord_keys: Vec<&str> = chord.split('+').collect();
+        let r = kit::Btn::primary(tf!("paste.clip", chord)).icon(Icon::Paste).show(ui);
+        if kit::tip(r, t("paste.clip_t"), t("tip.paste"), &chord_keys, "").clicked() {
+            *action = Some(Action::PasteClip);
+        }
+        ui.add_space(6.0);
+        kit::section(ui, t("pw.text"));
+        ui.label(egui::RichText::new(tf!("pw.layout", if self.paste.physical { t("pw.us_physical") } else { self.layout.as_str() }, if self.paste.physical { "BIOS" } else { t("pw.server") })).size(12.0).color(k.dim));
+        ui.add_sized([ui.available_width(), 160.0], egui::TextEdit::multiline(&mut self.paste_text).font(egui::TextStyle::Monospace).hint_text(t("pw.hint")).desired_rows(8));
+        ui.horizontal(|ui| {
+            if kit::Btn::primary(t("pw.type")).show(ui).clicked() {
+                *action = Some(Action::PasteText);
+            }
+            if kit::Btn::new(t("pw.clear")).show(ui).clicked() {
+                self.paste_text.clear();
+            }
+            ui.label(egui::RichText::new(tf!("pw.chars", self.paste_text.chars().count())).size(12.0).color(k.dim));
+        });
+        ui.add_space(8.0);
+        kit::section(ui, t("pw.how"));
+        ui.radio_value(&mut self.paste.physical, false, t("paste.by_layout"));
+        ui.radio_value(&mut self.paste.physical, true, t("paste.physical"));
+        ui.add(egui::Slider::new(&mut self.paste.per_key_ms, 0..=50).text(t("paste.ms")));
+        ui.checkbox(&mut self.paste.confirm_always, tf!("paste.confirm", CONFIRM_OVER));
+    }
+
+    // ---- paleta «Enviar teclas»: escribir una combinación o elegirla; repetir para pillar el arranque
+    fn keys_palette(&mut self, ctx: &egui::Context, action: &mut Option<Action>) {
+        let k = theme::tk();
+        let q = self.pal_q.trim().to_lowercase();
+        let list: Vec<(&str, &str, &str)> = [(t("keys.system"), KEYS_SYSTEM), ("Linux TTY", KEYS_TTY), (t("keys.fn"), KEYS_BIOS)]
+            .iter()
+            .flat_map(|(g, l)| l.iter().map(move |(label, combo)| (*g, *label, *combo)))
+            .filter(|(_, label, combo)| q.is_empty() || combo.contains(&q) || t_or(label).to_lowercase().contains(&q))
+            .collect();
+        let mut close = false;
+        let area = egui::Area::new(egui::Id::unique("keys-palette")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 112.0)).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).fill(k.raised).corner_radius(egui::CornerRadius::same(k.rl)).inner_margin(egui::Margin::same(0)).show(ui, |ui| {
+                ui.set_width(620.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(">").font(theme::mono(16.0)).color(k.accent));
+                        let r = ui.add(egui::TextEdit::singleline(&mut self.pal_q).hint_text(t("pal.hint")).frame(egui::Frame::NONE).font(theme::regular(15.0)).desired_width(470.0));
+                        if !r.has_focus() && !r.lost_focus() {
+                            r.request_focus();
+                        }
+                        ui.label(egui::RichText::new(t("pal.keys")).size(11.0).color(k.dim));
+                        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                            let combo = list.first().filter(|_| !q.is_empty()).map(|(_, _, c)| c.to_string()).unwrap_or_else(|| self.pal_q.trim().to_string());
+                            if !combo.is_empty() {
+                                *action = Some(Action::Keys(combo));
+                            }
+                            close = true;
+                        }
+                    });
+                });
+                ui.separator();
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    ui.add_space(4.0);
+                    for (g, label, combo) in &list {
+                        let shown = t_or(label);
+                        let keys: Vec<&str> = shown.split(['+', '/']).map(str::trim).filter(|s| !s.is_empty()).collect();
+                        let (r, resp) = ui.allocate_exact_size(Vec2::new(620.0, 34.0), Sense::click());
+                        if resp.hovered() {
+                            ui.painter().rect_filled(r.shrink2(Vec2::new(6.0, 1.0)), egui::CornerRadius::same(k.rs), k.hov);
+                        }
+                        kit::paint_keys(ui.painter(), Pos2::new(r.min.x + 16.0, r.center().y), &keys, 12.0, k.ink, if k.hacker { None } else { Some(k.key_bg) });
+                        ui.painter().text(Pos2::new(r.max.x - 16.0, r.center().y), egui::Align2::RIGHT_CENTER, *g, theme::regular(11.0), k.dim);
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            *action = Some(Action::Keys(combo.to_string()));
+                            close = true;
+                        }
+                    }
+                    if list.is_empty() {
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new(tf!("pal.raw", self.pal_q.trim())).color(k.dim));
+                        ui.add_space(8.0);
+                    }
+                });
+                ui.separator();
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(t("pal.repeat")).size(12.0).color(k.dim));
+                        ui.add(egui::TextEdit::singleline(&mut self.rep_combo).desired_width(60.0));
+                        ui.add(egui::DragValue::new(&mut self.rep_interval).range(20..=2000).suffix(" ms"));
+                        ui.add(egui::DragValue::new(&mut self.rep_secs).range(1.0..=120.0).suffix(" s"));
+                        if self.job.is_some() {
+                            if kit::Btn::danger(t("keys.stop")).small().show(ui).clicked() {
+                                *action = Some(Action::StopJob);
+                            }
+                        } else {
+                            let r = kit::Btn::new(t("keys.start_repeat")).small().show(ui);
+                            if kit::tip(r, t("keys.start_repeat"), t("tip.repeat"), &[], "").clicked() {
+                                *action = Some(Action::Repeat);
+                                close = true;
+                            }
+                        }
+                    });
+                });
+            });
+        });
+        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().map(|p| !area.response.rect.contains(p)).unwrap_or(false));
+        if close || ctx.input(|i| i.key_pressed(Key::Escape)) || (outside && !area.response.hovered()) {
+            self.palette = false;
+            self.pal_q.clear();
+        }
+    }
+
+    // ---- confirmación de pegados largos
+    fn confirm_paste(&mut self, ctx: &egui::Context, action: &mut Option<Action>) {
+        let Some(p) = &self.pending else { return };
+        let k = theme::tk();
+        let n = p.text.chars().count();
+        let lines = p.text.lines().count();
+        let est = n as f32 * self.paste.per_key_ms as f32 / 1000.0;
+        let preview: String = p.text.chars().take(200).collect();
+        let mut bads: Vec<char> = Vec::new();
+        for c in &p.bad {
+            if !bads.contains(c) && bads.len() < 8 {
+                bads.push(*c);
+            }
+        }
+        egui::Window::new(t("cp.title")).id(egui::Id::unique("confirm-paste")).title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+            ui.set_width(520.0);
+            ui.label(egui::RichText::new(t("cp.title")).font(theme::bold(16.0)));
+            ui.label(egui::RichText::new(tf!("cp.summary", n, lines, p.layout, format!("{est:.0}"))).color(k.dim));
+            if !p.bad.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    kit::warn_badge(ui, t("cp.badge"));
+                    ui.label(tf!("cp.bad", p.bad.len(), bads.iter().map(|c| if c.is_control() { format!("U+{:04X}", *c as u32) } else { c.to_string() }).collect::<Vec<_>>().join(" ")));
+                });
+            }
+            egui::Frame::new().fill(k.card).corner_radius(egui::CornerRadius::same(k.r)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(egui::Label::new(egui::RichText::new(preview).monospace().color(k.dim)).wrap());
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if kit::Btn::primary(t("cp.type")).show(ui).clicked() {
+                    *action = Some(Action::ConfirmPaste);
+                }
+                if kit::Btn::new(t("w.cancel")).show(ui).clicked() {
+                    *action = Some(Action::CancelPending);
+                }
+            });
+        });
+    }
+}
+
+/// «BOARDING» -> «Boarding».
+fn title_case(s: &str) -> String {
+    let lower = s.to_lowercase();
+    let mut c = lower.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }

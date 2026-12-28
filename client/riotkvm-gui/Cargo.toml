@@ -16,6 +16,7 @@ riotkvm-flash = { path = "../riotkvm-flash" }
 clap.workspace = true
 bytemuck = "1"
 eframe = "0.37"
+egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 sys-locale = "0.3"
 
