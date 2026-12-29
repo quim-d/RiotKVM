@@ -16,6 +16,7 @@ pub mod http;
 pub mod rawdev;
 pub mod release;
 pub mod usb;
+pub mod update;
 pub mod ventoy;
 
 use std::fmt;

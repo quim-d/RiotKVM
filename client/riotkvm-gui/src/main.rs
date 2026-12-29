@@ -21,6 +21,7 @@ mod term;
 mod termpanel;
 mod theme;
 mod tools;
+mod updates;
 
 use app::{App, MouseMode, Options};
 use clap::Parser;

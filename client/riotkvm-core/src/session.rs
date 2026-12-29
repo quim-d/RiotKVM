@@ -235,6 +235,8 @@ pub enum Event {
     Led(Option<crate::Led>),
     /// Nombre del dongle (leído de `info` al conectar, o el recién puesto). `None` = el firmware no admite renombrar.
     Name(Option<String>),
+    /// Versión del firmware (campo `fw=` de `info`, al conectar). `None` = firmware anterior al versionado.
+    Firmware(Option<crate::FwVersion>),
 }
 
 pub type Connector = Box<dyn FnMut() -> Result<Box<dyn Transport>> + Send>;
@@ -763,6 +765,7 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
                         // BLE: INFO puede leerse antes de que el dongle procese SET_LED; vale lo enviado si lo admite
                         emit(Event::Led(if sent && cur.is_some() { led } else { cur }));
                         emit(Event::Name(crate::name::renameable(&r)));
+                        emit(Event::Firmware(crate::FwVersion::from_info_reply(&r)));
                     }
                     Err(e) if is_link_error(&e) && !healing => failure = Some(e),
                     Err(_) => {}
@@ -863,6 +866,8 @@ mod tests {
         assert_eq!(ev, Event::Led(Some(crate::Led::Auto)), "al conectar lee la luz de `info`");
         let ev = s.events.recv_timeout(Duration::from_secs(20)).unwrap();
         assert_eq!(ev, Event::Name(Some("RiotKVM".into())), "y el nombre");
+        let ev = s.events.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!(ev, Event::Firmware(None), "y la versión del firmware (el mock dice fw=mock: no es semver)");
         let ev = s.events.recv_timeout(Duration::from_secs(20)).unwrap();
         assert!(matches!(ev, Event::Status { host: true, hidready: true, .. }), "{ev:?}");
         s.send(Cmd::Key { usage: 0x04, down: true });

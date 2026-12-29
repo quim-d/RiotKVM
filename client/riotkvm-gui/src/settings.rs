@@ -216,7 +216,12 @@ impl Settings {
         self.tab = Tab::Terminal;
     }
 
-    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, info: &Info, term: &mut crate::termpanel::TermPanel) -> Option<Change> {
+    /// Abre Ajustes en Info (aviso de versión nueva).
+    pub fn show_info(&mut self) {
+        self.tab = Tab::Info;
+    }
+
+    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, info: &Info, term: &mut crate::termpanel::TermPanel, upd: &mut crate::updates::Updates, fw: Option<riotkvm_core::FwVersion>) -> Option<Change> {
         let k = theme::tk();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -240,6 +245,8 @@ impl Settings {
                 None
             }
             Tab::Info => {
+                upd.ui(ui, fw);
+                ui.separator();
                 info_tab(ui, info);
                 None
             }

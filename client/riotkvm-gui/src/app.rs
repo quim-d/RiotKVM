@@ -252,6 +252,9 @@ pub struct App {
     rep_secs: f32,
     settings: crate::settings::Settings,
     termp: crate::termpanel::TermPanel,
+    upd: crate::updates::Updates,
+    /// Firmware del dongle conectado (de `info`).
+    fw: Option<riotkvm_core::FwVersion>,
     tools: crate::tools::Tools,
     share: crate::share::Share,
 }
@@ -376,6 +379,8 @@ impl App {
             rep_secs: 10.0,
             settings: crate::settings::Settings::new(),
             termp: crate::termpanel::TermPanel::new(),
+            upd: crate::updates::Updates::new(),
+            fw: None,
             tools: Default::default(),
         };
         app.layout = riotkvm_core::layouts::canonical(&app.opts.layout).unwrap_or("es").to_string();
@@ -651,9 +656,11 @@ impl App {
                     if !l.is_connected() {
                         self.status = None;
                         self.rtt_us = None;
+                        self.fw = None;
                     }
                     self.link = l;
                 }
+                Event::Firmware(v) => self.fw = v,
                 Event::Status { host, hidready, leds, sd, mode, boot } => {
                     let new = Some((host, hidready, leds, sd, mode, boot));
                     if new != self.status {
@@ -963,6 +970,7 @@ impl eframe::App for App {
         self.poll_video_source();
         self.upload_video(&ctx);
         self.tools.tick(&ctx);
+        self.upd.tick(&ctx);
         // RIOTKVM_GUI_SETTINGS / RIOTKVM_GUI_TOOLS (pruebas) o un .bin arrastrado: abren su panel
         if std::mem::take(&mut self.tools.open) {
             self.drawer = Some(Drawer::Tools);
@@ -1268,6 +1276,20 @@ impl App {
                         None => t("top.mode_none").to_string(),
                     };
                     kit::tip(kit::chip(ui, &mode_label, mode_col), t("tip.mode_t"), t("tip.mode_d"), &[], "");
+                    // avisos de versión: cliente nuevo (lleva a Ajustes › Info) y firmware nuevo (lleva a Tools)
+                    if let Some(v) = self.upd.client_notice() {
+                        let r = kit::Btn::new(tf!("up.chip", v)).kind(kit::Kind::Fill(k.accent, k.on_btn)).small().show(ui);
+                        if kit::tip(r, &tf!("up.available", v), t("up.chip_d"), &[], "").clicked() {
+                            self.settings.show_info();
+                            self.drawer = Some(Drawer::Settings);
+                        }
+                    }
+                    if let Some(v) = self.upd.firmware_notice(self.fw) {
+                        let r = kit::Btn::new(tf!("up.fw_chip", v)).kind(kit::Kind::Fill(k.warn_fill, k.on_warn_fill)).small().show(ui);
+                        if kit::tip(r, &tf!("up.fw_chip", v), &tf!("up.fw_chip_d", self.fw.map(|f| f.to_string()).unwrap_or_default(), v), &[], "").clicked() {
+                            self.drawer = Some(Drawer::Tools);
+                        }
+                    }
                     vsep(ui);
 
                     // Capturar / Soltar / Tomar control
@@ -1677,7 +1699,7 @@ impl App {
                     Drawer::Agent => self.share.body(ui),
                     Drawer::Settings => {
                         let info = crate::settings::Info { layout: &self.layout, mouse_abs: self.mode == MouseMode::Absolute, mouse_pref: self.mouse_pref, paste_chord: self.opts.paste_chord.label(), transport: &self.opts.transport_desc };
-                        match self.settings.body(ui, ctx, &info, &mut self.termp) {
+                        match self.settings.body(ui, ctx, &info, &mut self.termp, &mut self.upd, self.fw) {
                             Some(crate::settings::Change::Layout(n)) => self.set_layout(n),
                             Some(crate::settings::Change::Opts(o, msg)) => {
                                 self.send(Cmd::SetOpts(o));
