@@ -606,6 +606,12 @@ impl Session {
                     .collect(),
             )),
             "screenshot" => self.screenshot(a),
+            "ack" => {
+                if let Some(mut t) = hub::connect(None, &Who::new(&self.who)).map_err(kerr)? {
+                    t.ack().map_err(kerr)?;
+                }
+                Ok(json!(null))
+            }
             "waitScreen" => {
                 let o = WaitOpts {
                     change: match s(a, "until") {

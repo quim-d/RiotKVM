@@ -258,6 +258,7 @@ impl Conn {
                 })?;
                 self.control.may_look()?; // por si ha entrado en modo privado mientras tanto
                 self.control.log(&self.name, "captura de pantalla".into());
+                self.control.seen(&self.name);
                 let head = json!({ "mime": s.mime, "bytes": s.data.len(), "size": [s.size.0, s.size.1], "source": [s.source.0, s.source.1], "seq": s.seq, "ageMs": s.age_ms, "desc": s.desc });
                 return Ok(Some((head, s.data)));
             }
@@ -271,13 +272,18 @@ impl Conn {
                 self.control.may_look()?;
                 json!({ "done": done })
             }
+            "ack" => {
+                self.control.authorize(&self.name, AUTH_TIMEOUT)?;
+                self.control.seen(&self.name);
+                json!({})
+            }
             "state" => {
                 let who = match self.control.holder() {
                     super::Holder::Agent => "agent",
                     super::Holder::Human(super::Why::Stopped) => "stopped",
                     super::Holder::Human(_) => "human",
                 };
-                json!({ "control": who, "private": self.control.private(), "clients": self.control.clients() })
+                json!({ "control": who, "private": self.control.private(), "clients": self.control.clients(), "mustLook": self.control.must_look(&self.name) })
             }
             o => return Err(Error::Usage(format!("operación desconocida {o:?}"))),
         };

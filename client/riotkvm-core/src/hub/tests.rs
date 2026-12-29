@@ -101,7 +101,37 @@ fn la_persona_quita_el_control_con_solo_teclear() {
     assert_eq!(g.sent().len(), n);
     assert!(k.status().is_ok(), "leer el estado no es actuar");
     g.control.give_back();
+    // lo cortó a medias: hasta que no mire la pantalla no sigue (#3)
+    assert_eq!(k.type_text("a", 0.0).unwrap_err().exit_code(), 6);
+    g.client("Claude").ack().unwrap();
     k.type_text("a", 0.0).unwrap();
+}
+
+#[test]
+fn tras_un_corte_el_agente_mira_la_pantalla_antes_de_seguir() {
+    let g = gui("cut", false);
+    let mut k = g.kvm("Claude");
+    k.type_text("echo uno", 0.0).unwrap();
+    g.control.take(Why::Button);
+    let e = k.type_text("x", 0.0).unwrap_err();
+    assert!(e.message().contains("persona tiene el control"), "{e}");
+    g.control.give_back();
+    let n = g.sent().len();
+    let e = k.type_text("rm -rf tmp\n", 0.0).unwrap_err();
+    assert_eq!(e.exit_code(), 6, "{e}");
+    assert!(e.message().contains("texto a medias"), "{e}");
+    assert_eq!(g.sent().len(), n, "no ha salido nada");
+    let mut eyes = g.client("Claude");
+    assert_eq!(eyes.state().unwrap()["mustLook"], true);
+    eyes.shot(&ShotOpts::default()).unwrap(); // mirar la pantalla lo desbloquea
+    assert_eq!(eyes.state().unwrap()["mustLook"], false);
+    k.type_text("echo dos", 0.0).unwrap();
+    // un agente que no estaba actuando no queda bloqueado
+    let mut other = g.kvm("Otro");
+    g.control.take(Why::Button);
+    assert!(g.control.must_look("Claude"), "Claude sí estaba actuando");
+    g.control.give_back();
+    other.type_text("b", 0.0).unwrap();
 }
 
 #[test]

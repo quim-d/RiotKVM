@@ -129,6 +129,11 @@ impl HubTransport {
         self.call(json!({ "op": "state" }), REPLY)
     }
 
+    /// Tras un corte de la persona (ver `Control`), confirma que el agente sabe cómo ha quedado la pantalla.
+    pub fn ack(&mut self) -> Result<()> {
+        self.call(json!({ "op": "ack" }), REPLY + Duration::from_secs(75)).map(|_| ())
+    }
+
     /// Cierra el servicio y espera a que suelte el dongle.
     pub fn quit(&mut self) -> Result<()> {
         self.call(json!({ "op": "quit" }), REPLY)?;

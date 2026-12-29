@@ -87,6 +87,7 @@ Con la ventana abierta, la CLI y el MCP trabajan **a través de ella**: ves en d
 - **Permiso**: cada agente nuevo lo pide en la ventana (ahora, siempre o denegar).
 - **Turno visible**: «Manda el agente» o «Tienes el control». Con solo teclear o mover el ratón sobre el vídeo se lo quitas.
 - **Parar agente** (botón o **Ctrl+Shift+F11**): suelta todas las teclas y descarta lo pendiente. Sus órdenes fallan (código 6) hasta que pulses **Devolver control**.
+- **Sin textos a medias**: si le quitas el control mientras actuaba (en los 10 s anteriores), lo que tecleaba puede quedarse a medias en el servidor. Al devolvérselo, sus órdenes siguen fallando (código 6, «puede haber quedado texto a medias») hasta que mire la pantalla: `riotkvm screen` o `riotkvm.screenshot()` lo desbloquea; sin vídeo, `riotkvm ack` o `riotkvm.ack()`. Así la orden siguiente no se pega a la cortada.
 - **Modo privado** (menú Agente) para escribir contraseñas: el agente no recibe imágenes ni puede actuar, y no se apunta nada.
 - **Historial** de lo que ha hecho cada agente, sin el texto que ha tecleado.
 

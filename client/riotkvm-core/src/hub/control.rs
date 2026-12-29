@@ -15,6 +15,8 @@ const HUMAN_BUSY: Duration = Duration::from_secs(3);
 /// Un agente que actuó hace menos cuenta como presente (la CLI conecta y desconecta en cada orden).
 const AGENT_RECENT: Duration = Duration::from_secs(120);
 const HISTORY: usize = 300;
+/// Un agente que actuó hace menos al quitarle el control puede haber dejado algo a medias (#3).
+const CUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
@@ -60,6 +62,8 @@ struct Inner {
     allowed: HashSet<String>,
     denied: HashSet<String>,
     asking: Vec<String>,
+    /// Agentes cortados a medias: no actúan hasta que miren la pantalla (captura) o lo confirmen (`ack`).
+    must_look: HashSet<String>,
 }
 
 type Notify = Box<dyn Fn() + Send + Sync>;
@@ -147,6 +151,16 @@ impl Control {
     fn take_locked(&self, g: &mut Inner, why: Why) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
         g.human = Some(why);
+        // quien estaba actuando puede haber dejado texto a medias en el servidor: que lo vea antes de seguir
+        let mut cut: Vec<String> = g.agents.values().filter(|a| a.last.is_some_and(|t| t.elapsed() < CUT)).map(|a| a.name.clone()).collect();
+        if let Some((n, _)) = g.recent.as_ref().filter(|r| r.1.elapsed() < CUT) {
+            cut.push(n.clone());
+        }
+        for n in cut {
+            if g.must_look.insert(n.clone()) {
+                push(g, &n, "cortado a medias: tendrá que mirar la pantalla antes de seguir".into());
+            }
+        }
         let what = match why {
             Why::Input => "la persona usa el teclado o el ratón: el agente queda en pausa",
             Why::Button => "la persona toma el control",
@@ -292,6 +306,12 @@ impl Control {
         let mut g = self.inner.lock().unwrap();
         loop {
             check(&g)?;
+            if let Some(a) = g.agents.get(&id).filter(|a| g.must_look.contains(&a.name)) {
+                return Err(Error::Paused(format!(
+                    "la persona tomó el control mientras «{}» actuaba: puede haber quedado texto a medias en el servidor y lo siguiente se juntaría con él. Mira la pantalla (riotkvm screen / riotkvm.screenshot()), corrige lo que haga falta y sigue; si no hay vídeo, confírmalo con `riotkvm ack` / riotkvm.ack()",
+                    a.name
+                )));
+            }
             let now = Instant::now();
             match g.lease {
                 Some((other, last)) if other != id && now - last < LEASE => {
@@ -311,6 +331,21 @@ impl Control {
                 }
             }
         }
+    }
+
+    /// El agente ha visto la pantalla (captura) o confirma que sabe cómo está: puede volver a actuar.
+    pub(crate) fn seen(&self, name: &str) {
+        let mut g = self.inner.lock().unwrap();
+        if g.must_look.remove(name) {
+            push(&mut g, name, "ha mirado la pantalla: puede seguir".into());
+            drop(g);
+            self.changed();
+        }
+    }
+
+    /// ¿Tiene que mirar la pantalla antes de actuar?
+    pub(crate) fn must_look(&self, name: &str) -> bool {
+        self.inner.lock().unwrap().must_look.contains(name)
     }
 
     /// ¿Puede el agente ver la pantalla? (sí mientras la persona maneja, salvo en modo privado)

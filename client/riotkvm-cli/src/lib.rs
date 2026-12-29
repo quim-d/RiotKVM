@@ -232,6 +232,9 @@ enum Cmd {
         #[arg(short = 'n', long, default_value_t = 100)]
         count: usize,
     },
+    /// Tras «la persona tomó el control mientras actuabas»: confirma que sabes cómo ha quedado la pantalla del servidor
+    /// y vuelve a dejarte actuar. `riotkvm screen` ya lo confirma; esto es para cuando no hay vídeo.
+    Ack,
     /// Guarda la pantalla del servidor (capturadora HDMI) en un fichero .jpg o .png. No necesita el dongle.
     Screen {
         #[arg(short, long, value_name = "FICHERO")]
@@ -712,6 +715,17 @@ fn dispatch(app: &mut App) -> Result<i32> {
                 json!({ "file": output, "width": s.size.0, "height": s.size.1, "sourceWidth": s.source.0, "sourceHeight": s.source.1, "ageMs": s.age_ms, "source": s.desc }),
                 Some(format!("{}: {}x{}, hace {} ms", output.display(), s.size.0, s.size.1, s.age_ms)),
             );
+            Ok(0)
+        }
+        Cmd::Ack => {
+            let done = match hub::connect(None, &who())? {
+                Some(mut h) => {
+                    h.ack()?;
+                    true
+                }
+                None => false,
+            };
+            app.emit(json!({ "ack": done }), Some(if done { "confirmado: puedes seguir" } else { "nadie comparte el dongle: no hay nada que confirmar" }.into()));
             Ok(0)
         }
         Cmd::Wait { what, timeout, quiet } => {
