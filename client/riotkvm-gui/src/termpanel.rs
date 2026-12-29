@@ -135,7 +135,86 @@ impl TermPanel {
         }
     }
 
-    /// Devuelve `true` si se ha pulsado el terminal estando capturado (la ventana suelta la captura para escribir aquí).
+    /// Cabecera compacta del cajón (en la fila del título): qué se abre, reiniciar y sus ajustes. Devuelve `true` si
+    /// se piden los ajustes del terminal.
+    pub fn header(&mut self, ui: &mut egui::Ui) -> bool {
+        let ctx = ui.ctx().clone();
+        let mut open_settings = false;
+        let r = kit::Btn::ghost("", false).icon(Icon::Settings).small().show(ui);
+        if kit::tip(r, t("tm.settings"), t("tm.settings_d"), &[], "").clicked() {
+            open_settings = true;
+        }
+        let alive = self.term.as_ref().is_some_and(|t| t.exited.is_none());
+        let changed = self.profile != self.running;
+        let label = if changed && alive { tf!("tm.switch", self.profile.label()) } else if alive { t("tm.restart").to_string() } else { tf!("tm.open", self.profile.label()) };
+        let r = kit::Btn::new(label).small().show(ui);
+        if kit::tip(r, t("tm.restart"), if alive { t("tm.restart_d") } else { "" }, &[], "").clicked() {
+            self.start(&ctx);
+        }
+        let mut pick = self.profile;
+        egui::ComboBox::from_id_salt("term-profile").selected_text(self.profile.label()).width(120.0).show_ui(ui, |ui| {
+            for p in Profile::ALL {
+                ui.selectable_value(&mut pick, p, p.label());
+            }
+        });
+        if pick != self.profile {
+            self.profile = pick;
+            self.save();
+            if !alive {
+                self.start(&ctx);
+            }
+        }
+        open_settings
+    }
+
+    /// Ajustes › Terminal: perfil, orden propia, confianza, tamaño de letra y el MCP en Claude Code y Codex.
+    pub fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        kit::section(ui, t("tm.profile"));
+        for (i, p) in Profile::ALL.into_iter().enumerate() {
+            let d = ["tm.shell_d", "tm.claude_d", "tm.codex_d", "tm.custom_d"][i];
+            let on = self.profile == p;
+            if kit::option_card(ui, on, theme::tk().accent, p.label(), t(d), |ui| {
+                crate::icons::show(ui, Icon::Terminal, 18.0, if on { theme::tk().accent } else { theme::tk().dim });
+            })
+            .clicked()
+            {
+                self.profile = p;
+                self.save();
+            }
+        }
+        if self.profile == Profile::Custom {
+            let r = ui.add(egui::TextEdit::singleline(&mut self.custom).hint_text(t("tm.custom_hint")).font(theme::mono(12.5)).desired_width(f32::INFINITY));
+            if r.lost_focus() {
+                self.save();
+            }
+        }
+        if self.profile != self.running && self.term.is_some() {
+            if kit::Btn::new(tf!("tm.switch", self.profile.label())).small().show(ui).clicked() {
+                self.start(&ctx);
+            }
+        }
+        ui.add_space(8.0);
+        kit::section(ui, t("tm.perm"));
+        let r = ui.checkbox(&mut self.trust, t("tm.trust"));
+        if r.changed() {
+            self.save();
+        }
+        ui.label(egui::RichText::new(t("tm.trust_d")).size(12.0).color(theme::tk().dim));
+        ui.add_space(8.0);
+        kit::section(ui, t("tm.font"));
+        let before = self.font;
+        ui.add(egui::Slider::new(&mut self.font, crate::term::FONT_MIN..=crate::term::FONT_MAX).step_by(1.0).suffix(" pt"));
+        ui.label(egui::RichText::new(t("tm.font_d")).size(12.0).color(theme::tk().dim));
+        if self.font != before {
+            self.save();
+        }
+        ui.add_space(8.0);
+        self.mcp_rows(ui);
+    }
+
+    /// El terminal en todo el cajón, con una línea al pie. Devuelve `true` si se ha pulsado estando capturado (la
+    /// ventana suelta la captura para escribir aquí).
     pub fn body(&mut self, ui: &mut egui::Ui, keys_ok: bool, sharing: bool) -> bool {
         let mut want = false;
         let k = theme::tk();
@@ -144,53 +223,18 @@ impl TermPanel {
             self.start(&ctx);
         }
         self.zoom_keys(&ctx);
-        self.mcp_rows(ui);
-        // perfil: qué se abre
-        let items: Vec<(Option<Icon>, String, Option<String>)> = Profile::ALL.iter().map(|p| (None, p.label().to_string(), None)).collect();
-        let sel = Profile::ALL.iter().position(|p| *p == self.profile).unwrap_or(0);
-        ui.horizontal(|ui| {
-            let (picked, resps) = kit::segmented(ui, None, &items, sel);
-            for (i, r) in resps.into_iter().enumerate() {
-                let d = ["tm.shell_d", "tm.claude_d", "tm.codex_d", "tm.custom_d"][i];
-                kit::tip(r, Profile::ALL[i].label(), t(d), &[], "");
-            }
-            if let Some(i) = picked {
-                self.profile = Profile::ALL[i];
-                self.save();
-            }
-        });
-        if self.profile == Profile::Custom {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.custom).hint_text(t("tm.custom_hint")).font(theme::mono(12.5)).desired_width(f32::INFINITY));
-            if r.lost_focus() {
-                self.save();
-            }
-        }
-        let alive = self.term.as_ref().is_some_and(|t| t.exited.is_none());
-        let changed = self.profile != self.running;
-        ui.horizontal(|ui| {
-            let label = if changed && alive { tf!("tm.switch", self.profile.label()) } else if alive { t("tm.restart").to_string() } else { tf!("tm.open", self.profile.label()) };
-            let r = kit::Btn::new(label).small().show(ui);
-            if kit::tip(r, t("tm.restart"), if alive { t("tm.restart_d") } else { "" }, &[], "").clicked() {
-                self.start(&ctx);
-            }
-            let r = ui.checkbox(&mut self.trust, t("tm.trust"));
-            if kit::tip(r, t("tm.trust"), t("tm.trust_d"), &[], "").changed() {
-                self.save();
-            }
-        });
         if !sharing {
             ui.label(egui::RichText::new(t("tm.no_share")).size(12.0).color(k.err));
         }
         if let Some(e) = &self.err {
             ui.label(egui::RichText::new(tf!("tm.err", e)).size(12.0).color(k.err));
         }
-        // pie: a dónde va el teclado
-        let foot_h = 22.0;
+        let foot_h = 18.0;
         let pal = palette();
         let ring = k.accent;
         self.focused = false;
         if let Some(term) = self.term.as_mut() {
-            let h = (ui.available_height() - foot_h - 6.0).max(80.0);
+            let h = (ui.available_height() - foot_h - 4.0).max(80.0);
             ui.allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
                 let r = term.ui(ui, &pal, ring, keys_ok, self.font);
                 self.focused = r.has_focus();
@@ -207,14 +251,10 @@ impl TermPanel {
                 };
                 let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                 kit::dot(ui.painter(), dot.center(), col, self.focused && keys_ok);
-                ui.label(egui::RichText::new(txt).size(12.0).color(col));
-                if !term.title.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(&term.title).size(12.0).color(k.dim)).truncate());
-                    });
-                }
+                ui.add(egui::Label::new(egui::RichText::new(txt).size(11.5).color(col)).truncate());
             });
-        }        want
+        }
+        want
     }
 }
 

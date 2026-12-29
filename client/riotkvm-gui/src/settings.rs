@@ -100,6 +100,7 @@ enum Tab {
     Keyboard,
     Light,
     Lang,
+    Terminal,
     Info,
 }
 
@@ -188,6 +189,7 @@ impl Settings {
             Some("light") => Some(Tab::Light),
             Some("lang") => Some(Tab::Lang),
             Some("info") => Some(Tab::Info),
+            Some("terminal") => Some(Tab::Terminal),
             Some(_) => Some(Tab::Target),
             None => None,
         };
@@ -209,11 +211,16 @@ impl Settings {
     }
 
     /// Contenido del cajón «Ajustes».
-    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, info: &Info) -> Option<Change> {
+    /// Abre Ajustes en la pestaña del terminal (botón de ajustes del cajón Terminal).
+    pub fn show_terminal(&mut self) {
+        self.tab = Tab::Terminal;
+    }
+
+    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, info: &Info, term: &mut crate::termpanel::TermPanel) -> Option<Change> {
         let k = theme::tk();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            for (tab, key) in [(Tab::Target, "s.tab_target"), (Tab::Look, "s.tab_look"), (Tab::Keyboard, "s.tab_keyboard"), (Tab::Light, "s.tab_light"), (Tab::Lang, "s.tab_lang"), (Tab::Info, "s.tab_info")] {
+            for (tab, key) in [(Tab::Target, "s.tab_target"), (Tab::Look, "s.tab_look"), (Tab::Keyboard, "s.tab_keyboard"), (Tab::Light, "s.tab_light"), (Tab::Lang, "s.tab_lang"), (Tab::Terminal, "s.tab_term"), (Tab::Info, "s.tab_info")] {
                 if kit::Btn::ghost(t(key), self.tab == tab).small().show(ui).clicked() {
                     self.tab = tab;
                 }
@@ -228,6 +235,10 @@ impl Settings {
             Tab::Keyboard => keyboard_tab(ui, info),
             Tab::Light => self.light_tab(ui),
             Tab::Lang => lang_tab(ui),
+            Tab::Terminal => {
+                term.settings_ui(ui);
+                None
+            }
             Tab::Info => {
                 info_tab(ui, info);
                 None

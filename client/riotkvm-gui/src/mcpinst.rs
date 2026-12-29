@@ -106,20 +106,37 @@ pub fn check(c: Client, target: &str) -> State {
     }
 }
 
-/// Quita el `riotkvm` que hubiera y lo añade apuntando a `target`. Devuelve el estado tras volver a comprobar.
-pub fn install(c: Client, target: &str) -> State {
-    let (rm, add) = match c {
-        Client::Claude => (
-            "claude mcp remove riotkvm -s user".to_string(),
-            format!("claude mcp add -s user -e RIOTKVM_AGENT={} riotkvm -- {}", c.agent(), quote(target)),
-        ),
-        Client::Codex => ("codex mcp remove riotkvm".to_string(), format!("codex mcp add riotkvm --env RIOTKVM_AGENT={} -- {}", c.agent(), quote(target))),
+/// Orden para registrar `riotkvm` apuntando a `path`. En Claude Code el nombre va antes de `-e`: `-e` admite varios
+/// valores y se comería el nombre.
+pub fn add_cmd(c: Client, path: &str) -> String {
+    match c {
+        Client::Claude => format!("claude mcp add -s user riotkvm -e RIOTKVM_AGENT={} -- {}", c.agent(), quote(path)),
+        Client::Codex => format!("codex mcp add riotkvm --env RIOTKVM_AGENT={} -- {}", c.agent(), quote(path)),
+    }
+}
+
+/// Quita el `riotkvm` que hubiera y lo añade apuntando a `target`; si el alta falla, vuelve a poner el de antes
+/// (`prev`), para no dejar a nadie sin MCP. Devuelve el estado tras volver a comprobar.
+pub fn install(c: Client, target: &str, prev: Option<String>) -> State {
+    let rm = match c {
+        Client::Claude => "claude mcp remove riotkvm -s user",
+        Client::Codex => "codex mcp remove riotkvm",
     };
-    let _ = sh(&rm);
-    match sh(&add) {
+    if prev.is_some() {
+        let _ = sh(rm);
+    }
+    match sh(&add_cmd(c, target)) {
         Ok((0, _)) => check(c, target),
-        Ok((_, out)) => State::Failed(out.lines().last().unwrap_or("error").trim().to_string()),
-        Err(e) => State::Failed(e.to_string()),
+        other => {
+            if let Some(p) = prev {
+                let _ = sh(&add_cmd(c, &p));
+            }
+            let msg = match other {
+                Ok((_, out)) => out.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("error").trim().to_string(),
+                Err(e) => e.to_string(),
+            };
+            State::Failed(msg)
+        }
     }
 }
 
@@ -139,10 +156,16 @@ impl McpInst {
     }
 
     fn run(&mut self, ctx: &eframe::egui::Context, i: usize, install: bool) {
+        // lo que había (para reponerlo si el alta falla)
+        let prev = match &self.states[i] {
+            State::Other(p) | State::Broken(p) if p != "?" => Some(p.clone()),
+            State::Ok => Some(self.target.clone()),
+            _ => None,
+        };
         self.states[i] = State::Checking;
         let (tx, target, c, ctx) = (self.tx.clone(), self.target.clone(), Client::ALL[i], ctx.clone());
         std::thread::spawn(move || {
-            let s = if install { self::install(c, &target) } else { check(c, &target) };
+            let s = if install { self::install(c, &target, prev) } else { check(c, &target) };
             let _ = tx.send((i, s));
             ctx.request_repaint();
         });
@@ -185,5 +208,13 @@ mod tests {
         let codex = "riotkvm\n  enabled: true\n  transport: stdio\n  command: /Applications/RiotKVM.app/Contents/MacOS/riotkvm-mcp\n  args: -\n";
         assert_eq!(parse_command(codex).as_deref(), Some("/Applications/RiotKVM.app/Contents/MacOS/riotkvm-mcp"));
         assert_eq!(parse_command("nada"), None);
+    }
+
+    #[test]
+    fn el_nombre_va_antes_de_las_variables() {
+        let c = add_cmd(Client::Claude, "/x/riotkvm-mcp");
+        assert!(c.starts_with("claude mcp add -s user riotkvm -e RIOTKVM_AGENT=Claude -- "), "{c}");
+        let c = add_cmd(Client::Codex, "/x/riotkvm-mcp");
+        assert!(c.starts_with("codex mcp add riotkvm --env RIOTKVM_AGENT=Codex -- "), "{c}");
     }
 }

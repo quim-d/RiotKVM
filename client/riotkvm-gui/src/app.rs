@@ -1638,18 +1638,31 @@ impl App {
             .default_size(if term { self.termp.width } else { 400.0 })
             .size_range(if term { 360.0..=max_w } else { 340.0..=max_w.min(720.0) });
         let shown = panel
-            .frame(egui::Frame::new().fill(k.surface).inner_margin(egui::Margin { left: 18, right: 14, top: 12, bottom: 12 }).stroke(egui::Stroke::new(1.0, if k.hacker { k.accent } else { k.line })))
+            .frame(egui::Frame::new().fill(k.surface).inner_margin(if term { egui::Margin { left: 10, right: 8, top: 8, bottom: 6 } } else { egui::Margin { left: 18, right: 14, top: 12, bottom: 12 } }).stroke(egui::Stroke::new(1.0, if k.hacker { k.accent } else { k.line })))
             .show(ui, |ui| {
+                let mut to_settings = false;
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(theme::case(title)).font(theme::bold(15.0)).color(k.ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if kit::Btn::ghost("", false).icon(Icon::Close).show(ui).on_hover_text(t("w.close")).clicked() {
                             close = true;
                         }
+                        // el terminal lleva sus controles en esta fila: el resto del cajón es para él
+                        if term {
+                            to_settings = self.termp.header(ui);
+                        }
                     });
                 });
-                ui.separator();
-                ui.add_space(4.0);
+                if to_settings {
+                    self.settings.show_terminal();
+                    self.drawer = Some(Drawer::Settings);
+                }
+                if term {
+                    ui.add_space(6.0);
+                } else {
+                    ui.separator();
+                    ui.add_space(4.0);
+                }
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 match d {
                     Drawer::Terminal => {
@@ -1663,7 +1676,7 @@ impl App {
                     Drawer::Agent => self.share.body(ui),
                     Drawer::Settings => {
                         let info = crate::settings::Info { layout: &self.layout, mouse_abs: self.mode == MouseMode::Absolute, mouse_pref: self.mouse_pref, paste_chord: self.opts.paste_chord.label(), transport: &self.opts.transport_desc };
-                        match self.settings.body(ui, ctx, &info) {
+                        match self.settings.body(ui, ctx, &info, &mut self.termp) {
                             Some(crate::settings::Change::Layout(n)) => self.set_layout(n),
                             Some(crate::settings::Change::Opts(o, msg)) => {
                                 self.send(Cmd::SetOpts(o));
