@@ -123,3 +123,22 @@ fn text_strokes_converts_crlf_and_tabs() {
     let l = get_layout("es").unwrap();
     assert_eq!(l.text_strokes("a\r\nb\tc").unwrap().len(), 5);
 }
+
+/// #7: un `^` apareció fuera de sitio en una orden larga con distribución española. La secuencia que se envía es la
+/// correcta (tecla muerta + espacio, justo en su posición): si se repite, el fallo está en cómo la trata el servidor
+/// (p. ej. una tecla muerta que espera la siguiente letra), no en el orden de las pulsaciones.
+#[test]
+fn es_circunflejo_en_su_sitio_dentro_de_una_orden_larga() {
+    const S: u8 = 0x02;
+    let l = get_layout("es").unwrap();
+    assert_eq!(st("es", '^'), vec![(0x2F, S), (0x2C, 0)]); // tecla muerta ^ (Mayús+`) + espacio
+    let text = "grep -E '^[a-z]+$' fichero && echo a^b";
+    let strokes = l.text_strokes(text).unwrap();
+    let mut i = 0;
+    for c in text.chars() {
+        let s = l.strokes(c).unwrap();
+        assert_eq!(&strokes[i..i + s.len()], &s[..], "{c:?} en la posición {i}");
+        i += s.len();
+    }
+    assert_eq!(i, strokes.len());
+}
