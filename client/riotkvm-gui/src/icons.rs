@@ -102,6 +102,7 @@ pub fn show(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> egui::R
 pub enum Brand {
     Claude,
     OpenAi,
+    Ollama,
 }
 
 /// Pinta el logo en una fila, del tamaño y color dados.
@@ -109,6 +110,7 @@ pub fn brand(ui: &mut egui::Ui, b: Brand, size: f32, color: Color32) -> egui::Re
     let (uri, bytes): (&str, &'static [u8]) = match b {
         Brand::Claude => ("bytes://riotkvm-brand-claude.svg", include_bytes!("../assets/logos/claude.svg")),
         Brand::OpenAi => ("bytes://riotkvm-brand-openai.svg", include_bytes!("../assets/logos/openai.svg")),
+        Brand::Ollama => ("bytes://riotkvm-brand-ollama.svg", include_bytes!("../assets/logos/ollama.svg")),
     };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     // los logos llenan su caja: un poco más pequeños que los iconos de trazo para que pesen lo mismo

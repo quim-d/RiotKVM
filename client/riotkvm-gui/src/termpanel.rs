@@ -40,9 +40,12 @@ impl Profile {
             Profile::Custom => t("tm.custom"),
         }
     }
-    /// Logo (Claude Code, Codex) o el ojo de buey (shell, orden propia).
-    pub fn mark(self, ui: &mut egui::Ui, size: f32, color: Color32) {
+    /// Logo (Claude Code, Codex; Ollama si la orden propia empieza por `ollama`) o el ojo de buey.
+    pub fn mark(self, ui: &mut egui::Ui, size: f32, color: Color32, custom: &str) {
         match self {
+            Profile::Custom if is_ollama(custom) => {
+                crate::icons::brand(ui, crate::icons::Brand::Ollama, size, color);
+            }
             Profile::Claude => {
                 crate::icons::brand(ui, crate::icons::Brand::Claude, size, color);
             }
@@ -168,16 +171,17 @@ impl TermPanel {
         }
         let mut pick = self.profile;
         let ink = theme::tk().ink;
+        let custom = self.custom.clone();
         egui::ComboBox::from_id_salt("term-profile").selected_text(self.profile.label()).width(120.0).show_ui(ui, |ui| {
             for p in Profile::ALL {
                 ui.horizontal(|ui| {
-                    p.mark(ui, 14.0, ink);
+                    p.mark(ui, 14.0, ink, &custom);
                     ui.selectable_value(&mut pick, p, p.label());
                 });
             }
         });
         // el logo de lo que se abre, junto al selector (right_to_left: queda a su izquierda)
-        self.profile.mark(ui, 16.0, ink);
+        self.profile.mark(ui, 16.0, ink, &self.custom);
         if pick != self.profile {
             self.profile = pick;
             self.save();
@@ -197,7 +201,7 @@ impl TermPanel {
             let on = self.profile == p;
             // logos en tinta (blanco y negro); la tarjeta elegida ya se marca con su borde
             if kit::option_card(ui, on, theme::tk().accent, p.label(), t(d), |ui| {
-                p.mark(ui, 18.0, if on { theme::tk().ink } else { theme::tk().dim });
+                p.mark(ui, 18.0, if on { theme::tk().ink } else { theme::tk().dim }, &self.custom);
             })
             .clicked()
             {
@@ -372,6 +376,11 @@ fn mcp_path() -> String {
     exe_dir().map(|d| d.join(name)).filter(|p| p.exists()).map(|p| p.display().to_string()).unwrap_or_else(|| name.into())
 }
 
+/// ¿La orden propia abre Ollama? (`ollama ...`, también con ruta: `/opt/homebrew/bin/ollama run ...`)
+fn is_ollama(cmd: &str) -> bool {
+    cmd.split_whitespace().next().map(|w| w.rsplit(['/', '\\']).next().unwrap_or(w).trim_end_matches(".exe").eq_ignore_ascii_case("ollama")).unwrap_or(false)
+}
+
 /// Comillas simples de shell POSIX.
 fn sq(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
@@ -447,6 +456,15 @@ mod tests {
         assert!(launch_for(Profile::Custom, "  ").is_err());
         let (_, args) = launch_for(Profile::Custom, "htop").unwrap().program.unwrap();
         assert_eq!(args.last().unwrap(), "htop");
+    }
+
+    #[test]
+    fn ollama_por_la_orden() {
+        assert!(is_ollama("ollama run llama3.2"));
+        assert!(is_ollama("  /opt/homebrew/bin/ollama run qwen"));
+        assert!(is_ollama("C:\\Ollama\\ollama.exe run x"));
+        assert!(!is_ollama("aider --model ollama/llama3"));
+        assert!(!is_ollama(""));
     }
 
     #[test]
