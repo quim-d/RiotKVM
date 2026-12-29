@@ -626,11 +626,10 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
                     next_poll = Instant::now();
                 }
                 Err(e) => {
+                    // cada intento se avisa (aunque el motivo sea el mismo): si no, el contador de la ventana se congela
                     attempt += 1;
-                    if e.message() != last_err {
-                        last_err = e.message().to_string();
-                        emit(Event::Link(LinkState::Reconnecting { attempt, reason: last_err.clone() }));
-                    }
+                    last_err = e.message().to_string();
+                    emit(Event::Link(LinkState::Reconnecting { attempt, reason: last_err.clone() }));
                     next_retry = Instant::now() + Duration::from_secs(1);
                 }
             }

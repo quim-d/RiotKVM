@@ -198,7 +198,7 @@ impl BleTransport {
                         let why = other.map(|s| s.describe()).unwrap_or_default();
                         let _ = t.close();
                         return Err(Error::DeviceNotFound(format!(
-                            "no se pudo conectar con el dongle por BLE en {:.0} s ({why}); ¿está cerca y anunciando el servicio {SERVICE_UUID}?",
+                            "no se pudo conectar con el dongle por BLE en {:.0} s ({why}); ¿está cerca y con luz?",
                             timeout.as_secs_f64()
                         )));
                     }

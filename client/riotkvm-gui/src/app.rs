@@ -1423,7 +1423,8 @@ impl App {
                     }
                     ui.label(egui::RichText::new(theme::case(&tab.title)).font(theme::bold(12.0)).color(fg));
                     if !tab.sub.is_empty() {
-                        ui.label(egui::RichText::new(&tab.sub).size(12.0).color(fg.gamma_multiply(0.85)));
+                        // recortado: un motivo largo (reintentos) no puede salirse de la pestaña; entero al pasar el ratón
+                        ui.add(egui::Label::new(egui::RichText::new(&tab.sub).size(12.0).color(fg.gamma_multiply(0.85))).truncate());
                     }
                     match &turn {
                         Some(crate::share::Turn::Agent { .. }) => {

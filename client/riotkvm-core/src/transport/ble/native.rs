@@ -194,7 +194,8 @@ async fn find(a: &Adapter, remembered: &Option<String>, window: Duration) -> Res
         .into_iter()
         .max_by_key(|(p, rssi)| (remembered.as_deref() == Some(p.id().to_string().as_str()), *rssi))
         .map(|(p, _)| p);
-    pick.ok_or_else(|| Error::DeviceNotFound(format!("no se ve ningún dongle anunciando {SERVICE_UUID}")))
+    // sin el UUID del servicio en el texto: a quien lo lee no le dice nada
+    pick.ok_or_else(|| Error::DeviceNotFound("no aparece ningún RiotKVM por Bluetooth: ¿está enchufado y con luz? Si está conectado a otro equipo, no anuncia".into()))
 }
 
 impl GattConnector for NativeConnector {

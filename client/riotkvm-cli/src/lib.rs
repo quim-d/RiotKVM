@@ -392,7 +392,8 @@ fn via_rel(relative: bool, absolute: bool) -> bool {
 fn not_found(app: &mut App, key: &str, list: Value, what: &str) {
     let used = app.in_use();
     let msg = match &used {
-        Some(u) => format!("{what}: el dongle lo tiene {u}"),
+        // que haya ventana o servicio no quiere decir que lo tengan conectado: solo que, si lo tienen, no anuncia
+        Some(u) => format!("{what}; si lo tiene conectado {u}, no anuncia: mira su barra de estado"),
         None => what.to_string(),
     };
     if app.cli.json {
