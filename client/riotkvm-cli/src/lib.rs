@@ -712,9 +712,12 @@ fn dispatch(app: &mut App) -> Result<i32> {
             };
             std::fs::write(output, &s.data).map_err(|e| Error::Usage(format!("no se pudo escribir {}: {e}", output.display())))?;
             app.emit(
-                json!({ "file": output, "width": s.size.0, "height": s.size.1, "sourceWidth": s.source.0, "sourceHeight": s.source.1, "ageMs": s.age_ms, "source": s.desc }),
+                json!({ "file": output, "width": s.size.0, "height": s.size.1, "sourceWidth": s.source.0, "sourceHeight": s.source.1, "ageMs": s.age_ms, "source": s.desc, "black": s.black }),
                 Some(format!("{}: {}x{}, hace {} ms", output.display(), s.size.0, s.size.1, s.age_ms)),
             );
+            if s.black && !cli.json {
+                put(&app.env.stderr, &format!("riotkvm: {}", hub::BLACK_NOTE));
+            }
             Ok(0)
         }
         Cmd::Ack => {

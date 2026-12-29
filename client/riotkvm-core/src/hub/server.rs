@@ -259,7 +259,7 @@ impl Conn {
                 self.control.may_look()?; // por si ha entrado en modo privado mientras tanto
                 self.control.log(&self.name, "captura de pantalla".into());
                 self.control.seen(&self.name);
-                let head = json!({ "mime": s.mime, "bytes": s.data.len(), "size": [s.size.0, s.size.1], "source": [s.source.0, s.source.1], "seq": s.seq, "ageMs": s.age_ms, "desc": s.desc });
+                let head = json!({ "mime": s.mime, "bytes": s.data.len(), "size": [s.size.0, s.size.1], "source": [s.source.0, s.source.1], "seq": s.seq, "ageMs": s.age_ms, "desc": s.desc, "black": s.black });
                 return Ok(Some((head, s.data)));
             }
             "wait" => {

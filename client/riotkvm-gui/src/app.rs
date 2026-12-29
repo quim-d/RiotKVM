@@ -198,6 +198,8 @@ pub struct App {
     area: riotkvm_video::bars::Area,
     /// Última zona detectada y cuándo: se adopta cuando sale igual dos veces seguidas.
     area_seen: (Option<riotkvm_video::bars::Area>, Instant),
+    /// Desde cuándo llegan cuadros enteros en negro (#6): señal sin imagen (BIOS, pantalla apagada o en reposo).
+    black_since: Option<Instant>,
     mode: MouseMode,
     captured: bool,
     hook_ok: bool,
@@ -320,6 +322,7 @@ impl App {
             vsize: (0, 0),
             area: [0, 0, 0, 0],
             area_seen: (None, Instant::now()),
+            black_since: None,
             mode,
             captured: false,
             hook_ok,
@@ -691,6 +694,14 @@ impl App {
                 self.area = a;
             }
             self.area_seen = (Some(a), Instant::now());
+            if riotkvm_video::bars::is_black(w, h, &rgba) {
+                if self.black_since.is_none() {
+                    dlog!("el vídeo llega entero en negro");
+                }
+                self.black_since.get_or_insert_with(Instant::now);
+            } else {
+                self.black_since = None;
+            }
         }
         // RGBA -> Color32 SIN copia (mismo búfer: alineación 1 y longitud múltiplo de 4); con alfa 255 premultiplicado =
         // sin premultiplicar. Solo si el búfer no encaja (no debería) se copia.
@@ -1087,6 +1098,9 @@ fn grab_mode(on: bool) -> egui::CursorGrab {
 // ---------------------------------------------------------------------------------------------------------------
 
 /// Atajos que se muestran como teclas dibujadas.
+/// Segundos en negro antes de avisar.
+const BLACK_WARN: Duration = Duration::from_secs(3);
+
 const ESC_KEYS: &[&str] = &["Ctrl", "Shift", "F12"];
 const STOP_KEYS: &[&str] = &["Ctrl", "Shift", "F11"];
 
@@ -1400,6 +1414,20 @@ impl App {
                 let s = (inner.width() / vw).min(inner.height() / vh);
                 img_rect = Rect::from_center_size(inner.center(), Vec2::new(vw * s, vh * s));
                 ui.painter().image(tex.id(), img_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                // llega señal, pero lleva un rato en negro: que no parezca un cuelgue (#6)
+                if self.black_since.is_some_and(|t| t.elapsed() >= BLACK_WARN) && !self.video.latest.stopped() {
+                    let p = ui.painter();
+                    let title = p.layout_no_wrap(t("vid.black").to_string(), theme::bold(14.0), k.on_warn_fill);
+                    let body = p.layout(t("vid.black_d").to_string(), theme::regular(12.5), k.ink, 460.0f32.min(img_rect.width() - 48.0).max(120.0));
+                    let bw = title.size().x.max(body.size().x) + 32.0;
+                    let badge = Rect::from_center_size(Pos2::new(img_rect.center().x, img_rect.center().y - 10.0), Vec2::new(title.size().x + 20.0, 26.0));
+                    let card = Rect::from_min_size(Pos2::new(img_rect.center().x - bw / 2.0, badge.max.y + 10.0), Vec2::new(bw, body.size().y + 20.0));
+                    p.rect_filled(badge, egui::CornerRadius::same(k.rs), k.warn_fill);
+                    p.galley(Pos2::new(badge.min.x + 10.0, badge.center().y - title.size().y / 2.0), title, k.on_warn_fill);
+                    p.rect_filled(card, egui::CornerRadius::same(k.rs), k.raised);
+                    p.galley(Pos2::new(card.min.x + 16.0, card.min.y + 10.0), body, k.ink);
+                    ctx.request_repaint_after(Duration::from_millis(500));
+                }
             } else {
                 img_rect = inner;
                 let msg = self.video.latest.error().map(|e| tf!("vid.none_err", e)).unwrap_or_else(|| t("vid.waiting").into());

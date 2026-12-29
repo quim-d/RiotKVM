@@ -63,6 +63,7 @@ impl Tap {
 /// franjas, los píxeles de la captura corresponden a la pantalla real del servidor, que es lo que recorre el ratón absoluto.
 pub fn encode(f: &Frame, o: &ShotOpts) -> Result<Shot> {
     let bad = |m: String| Error::Transport(format!("captura: {m}"));
+    let black = crate::bars::is_black(f.w, f.h, &f.rgba);
     let img = RgbaImage::from_raw(f.w, f.h, f.rgba.clone()).ok_or_else(|| bad("cuadro con tamaño inconsistente".into()))?;
     let mut rgb = image::DynamicImage::ImageRgba8(img).to_rgb8();
     let a = crate::bars::active_area(f.w, f.h, &f.rgba);
@@ -82,7 +83,7 @@ pub fn encode(f: &Frame, o: &ShotOpts) -> Result<Shot> {
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, o.quality).encode_image(&rgb).map_err(|e| bad(e.to_string()))?;
         "image/jpeg"
     };
-    Ok(Shot { mime: mime.into(), data: buf.into_inner(), size: rgb.dimensions(), source: (sw, sh), seq: f.seq, age_ms: f.arrived.elapsed().as_millis() as u64, desc: String::new() })
+    Ok(Shot { mime: mime.into(), data: buf.into_inner(), size: rgb.dimensions(), source: (sw, sh), seq: f.seq, age_ms: f.arrived.elapsed().as_millis() as u64, desc: String::new(), black })
 }
 
 const GW: usize = 64;

@@ -74,9 +74,15 @@ pub fn run_for(mode: &Mode, latest: &Latest, dur: Duration) -> Result<(), String
     latest.set_info(format!("patrón {w}x{h}@{}", mode.fps));
     let mut next = Instant::now();
     let mut seq = 0u64;
+    // (pruebas) RIOTKVM_PATTERN=black: señal sin imagen, como una BIOS que la capturadora no muestra
+    let black = std::env::var("RIOTKVM_PATTERN").is_ok_and(|v| v == "black");
     while !latest.stopped() && Instant::now() < end {
         let mut rgba = vec![0u8; w * h * 4];
-        render(&mut rgba, w, h, seq);
+        if black {
+            rgba.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[6, 6, 6, 255]));
+        } else {
+            render(&mut rgba, w, h, seq);
+        }
         latest.publish(Frame { w: w as u32, h: h as u32, rgba, seq, arrived: Instant::now(), decode: Duration::ZERO });
         seq += 1;
         next += period;

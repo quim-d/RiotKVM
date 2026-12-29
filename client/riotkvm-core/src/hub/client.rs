@@ -161,6 +161,7 @@ impl HubTransport {
             seq: v["seq"].as_u64().unwrap_or(0),
             age_ms: v["ageMs"].as_u64().unwrap_or(0),
             desc: v["desc"].as_str().unwrap_or("").into(),
+            black: v["black"] == true,
         })
     }
 

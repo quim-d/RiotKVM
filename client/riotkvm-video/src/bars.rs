@@ -33,6 +33,21 @@ pub fn active_area(w: u32, h: u32, rgba: &[u8]) -> Area {
     [x0, y0, x1, y1]
 }
 
+/// ¿Cuadro entero en negro? Llega señal pero no hay imagen: BIOS que la capturadora no muestra (#6), pantalla apagada o en
+/// reposo. Muestrea una rejilla de `SAMPLES`×`SAMPLES` puntos: barato para hacerlo cada medio segundo.
+pub fn is_black(w: u32, h: u32, rgba: &[u8]) -> bool {
+    if w == 0 || h == 0 || rgba.len() < (w as usize * h as usize * 4) {
+        return false;
+    }
+    (0..SAMPLES).all(|j| {
+        let y = (j * 2 + 1) * h / (SAMPLES * 2);
+        (0..SAMPLES).all(|k| {
+            let i = ((y * w + (k * 2 + 1) * w / (SAMPLES * 2)) * 4) as usize;
+            rgba[i].max(rgba[i + 1]).max(rgba[i + 2]) as u16 <= BLACK
+        })
+    })
+}
+
 /// Las dos franjas de un eje, si parecen de cambio de proporción: parecidas y de al menos el 1 % del lado.
 fn symmetric(a: u32, b: u32, len: u32) -> (u32, u32) {
     let min = (len / 100).max(2);
@@ -53,6 +68,22 @@ pub fn to_area(px: f64, py: f64, a: Area) -> (f64, f64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn negro_entero_y_casi_negro() {
+        let (w, h) = (320, 180);
+        assert!(is_black(w, h, &vec![8u8; (w * h * 4) as usize]), "ruido del MJPEG sigue siendo negro");
+        let mut v = vec![0u8; (w * h * 4) as usize];
+        // un texto pequeño en el centro ya no es negro
+        for x in 150..170 {
+            for y in 85..95 {
+                let i = ((y * w + x) * 4) as usize;
+                v[i] = 200;
+            }
+        }
+        assert!(!is_black(w, h, &v));
+        assert!(!is_black(w, h, &[]), "sin datos no se afirma nada");
+    }
 
     fn frame(w: u32, h: u32, area: Area, val: u8) -> Vec<u8> {
         let mut v = vec![0u8; (w * h * 4) as usize];

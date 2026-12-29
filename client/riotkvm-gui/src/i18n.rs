@@ -461,6 +461,8 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("tab.retry", ["reintent {0}: {1}", "reintento {0}: {1}", "retry {0}: {1}"]),
     ("tab.connecting", ["connectant…", "conectando…", "connecting…"]),
     ("tab.searching", ["buscant el dongle ({0})", "buscando el dongle ({0})", "looking for the dongle ({0})"]),
+    ("vid.black", ["Hi ha senyal, però la imatge és negra", "Llega señal, pero la imagen es negra", "Signal, but the picture is black"]),
+    ("vid.black_d", ["Pot ser la BIOS (algunes no es veuen per la capturadora) o una pantalla apagada o en repòs: no vol dir que l'equip estigui penjat. Prova de prémer Maj. La barra inferior diu BIOS si el dongle la detecta.", "Puede ser la BIOS (algunas no se ven por la capturadora) o una pantalla apagada o en reposo: no quiere decir que el equipo esté colgado. Prueba a pulsar Mayús. La barra inferior dice BIOS si el dongle la detecta.", "It may be the BIOS (some don't show through the capture card) or a screen that is off or asleep: it doesn't mean the machine has hung. Try pressing Shift. The bottom bar says BIOS if the dongle detects it."]),
     ("vid.blind", ["El teclat funciona igualment: pots capturar i escriure a cegues.", "El teclado funciona igual: puedes capturar y escribir a ciegas.", "The keyboard still works: you can capture and type blind."]),
     ("w.close", ["Tancar", "Cerrar", "Close"]),
 ];

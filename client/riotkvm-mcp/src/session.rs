@@ -753,7 +753,8 @@ impl Session {
             "sourceWidth": shot.source.0, "sourceHeight": shot.source.1,
             "bytes": shot.data.len(), "source": "la ventana de RiotKVM", "seq": shot.seq, "ageMs": shot.age_ms,
             "image": self.shots.len(),
-            "note": NOTE
+            "black": shot.black,
+            "note": if shot.black { format!("{NOTE}. AVISO: {}", hub::BLACK_NOTE) } else { NOTE.into() }
         }))
     }
 
@@ -807,6 +808,7 @@ impl Session {
         let desc = v.desc.clone();
         // sin las franjas negras de un cambio de proporción: la imagen es la pantalla que recorre el ratón absoluto
         let a = riotkvm_video::bars::active_area(frame.w, frame.h, &frame.rgba);
+        let black = riotkvm_video::bars::is_black(frame.w, frame.h, &frame.rgba);
         let img = RgbaImage::from_raw(frame.w, frame.h, frame.rgba).ok_or("cuadro con tamaño inconsistente")?;
         // a RGB antes de reescalar: un 25 % menos de memoria y trabajo (P2)
         let mut rgb = image::DynamicImage::ImageRgba8(img).to_rgb8();
@@ -837,7 +839,8 @@ impl Session {
             "sourceWidth": fw, "sourceHeight": fh,
             "bytes": bytes.len(), "source": desc, "seq": frame.seq, "ageMs": frame.arrived.elapsed().as_millis() as u64,
             "image": self.shots.len(),
-            "note": NOTE
+            "black": black,
+            "note": if black { format!("{NOTE}. AVISO: {}", hub::BLACK_NOTE) } else { NOTE.into() }
         }))
     }
 }

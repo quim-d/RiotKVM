@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 struct FakeScreen;
 impl Screen for FakeScreen {
     fn shot(&self, o: &ShotOpts) -> Result<Shot> {
-        Ok(Shot { mime: "image/jpeg".into(), data: vec![7, b'\n', 9], size: (o.max_width, 1), source: (1920, 1080), seq: 3, age_ms: 5, desc: "prueba".into() })
+        Ok(Shot { mime: "image/jpeg".into(), data: vec![7, b'\n', 9], size: (o.max_width, 1), source: (1920, 1080), seq: 3, age_ms: 5, desc: "prueba".into(), black: false })
     }
     fn wait(&self, o: &WaitOpts, _c: &dyn Fn() -> bool) -> Result<bool> {
         Ok(o.change)

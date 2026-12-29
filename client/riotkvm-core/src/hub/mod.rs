@@ -52,7 +52,12 @@ pub struct Shot {
     /// Antigüedad del cuadro al entregarlo.
     pub age_ms: u64,
     pub desc: String,
+    /// El cuadro está entero en negro (llega señal, pero no hay imagen: BIOS, pantalla apagada o en reposo).
+    pub black: bool,
 }
+
+/// Aviso para los agentes cuando la captura sale entera en negro (#6).
+pub const BLACK_NOTE: &str = "la imagen llega entera en negro: hay señal, pero no se ve nada. Puede ser la BIOS (algunas no se ven por la capturadora: Intel NUC6CAYH con MS2109; para cambiarla hace falta un monitor normal), una pantalla apagada o en reposo (pulsa shift o mueve el ratón). No significa que el equipo esté colgado: comprueba el estado con `riotkvm status` o riotkvm.status(): proto=boot es la BIOS";
 
 /// Espera sobre la pantalla.
 #[derive(Debug, Clone, Copy, PartialEq)]
