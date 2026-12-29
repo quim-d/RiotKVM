@@ -65,6 +65,13 @@ impl Share {
         Some(Act::Release)
     }
 
+    /// Permiso sin preguntar para el agente del terminal integrado (si la persona lo ha pedido), solo en esta sesión.
+    pub fn allow_quietly(&self, name: &str) {
+        if self.control.asking().iter().any(|n| n == name) {
+            self.control.answer(name, true, false);
+        }
+    }
+
     /// ¿Se comparte con agentes? (sin servidor no hay pestaña ni cajón del agente).
     pub fn enabled(&self) -> bool {
         self.server.is_some()

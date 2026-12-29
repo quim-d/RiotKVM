@@ -56,6 +56,7 @@ enum Drawer {
     Agent,
     Settings,
     Tools,
+    Terminal,
 }
 
 /// Fuente de vídeo en marcha; se reinicia al cambiar de modo (1080p30 <-> 720p60...).
@@ -250,6 +251,7 @@ pub struct App {
     rep_interval: u32,
     rep_secs: f32,
     settings: crate::settings::Settings,
+    termp: crate::termpanel::TermPanel,
     tools: crate::tools::Tools,
     share: crate::share::Share,
 }
@@ -373,6 +375,7 @@ impl App {
             rep_interval: 250,
             rep_secs: 10.0,
             settings: crate::settings::Settings::new(),
+            termp: crate::termpanel::TermPanel::new(),
             tools: Default::default(),
         };
         app.layout = riotkvm_core::layouts::canonical(&app.opts.layout).unwrap_or("es").to_string();
@@ -385,12 +388,13 @@ impl App {
             app.note(e, true);
         }
         app.refresh_devices();
-        // (pruebas/capturas) RIOTKVM_GUI_OPEN=keys|paste|video|agent abre la paleta o ese panel al arrancar
+        // (pruebas/capturas) RIOTKVM_GUI_OPEN=keys|paste|video|agent|terminal abre la paleta o ese panel al arrancar
         match riotkvm_core::config::env("GUI_OPEN").as_deref() {
             Some("keys") => app.palette = true,
             Some("paste") => app.drawer = Some(Drawer::Paste),
             Some("video") => app.drawer = Some(Drawer::Video),
             Some("agent") => app.drawer = Some(Drawer::Agent),
+            Some("terminal") => app.drawer = Some(Drawer::Terminal),
             _ => {}
         }
         hook::set_paste_chord(app.opts.paste_chord);
@@ -771,6 +775,9 @@ impl App {
             if self.job.is_some() && evs.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Escape, pressed: true, .. })) {
                 self.cancel_job();
             }
+            if self.drawer == Some(Drawer::Terminal) && self.termp.focused {
+                return; // el teclado y el pegado son del terminal
+            }
             let chord = evs.iter().any(|e| self.paste_chord_hit(e));
             if chord {
                 self.paste_clipboard();
@@ -967,6 +974,17 @@ impl eframe::App for App {
         let mut action: Option<Action> = None;
         let paste_before = self.paste;
 
+        if self.termp.trust {
+            if let Some(n) = self.termp.agent_name() {
+                self.share.allow_quietly(&n);
+            }
+        }
+        if self.drawer != Some(Drawer::Terminal) {
+            self.termp.focused = false;
+        }
+        // con el terminal abierto, ⌘+/⌘−/⌘0 son su tamaño de letra (lo hace el cajón), no el zoom de toda la ventana
+        let term_open = self.drawer == Some(Drawer::Terminal);
+        ctx.options_mut(|o| o.zoom_with_keyboard = !term_open);
         let mut act = self.share.shortcut(&ctx);
         if let Some(a) = self.top_bar(ui, &ctx, &mut action) {
             act = Some(a);
@@ -1026,6 +1044,12 @@ impl eframe::App for App {
         self.video.latest.stop();
         self.session.send(Cmd::ReleaseAll);
     }
+}
+
+/// Asa del borde izquierdo del cajón: dice que se puede ensanchar arrastrando.
+fn grip(p: &egui::Painter, panel: Rect, color: Color32) {
+    let c = Pos2::new(panel.left() + 0.5, panel.center().y);
+    p.rect_filled(Rect::from_center_size(c, Vec2::new(4.0, 36.0)), 2.0, color);
 }
 
 fn load_png(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
@@ -1193,16 +1217,44 @@ impl App {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     // marca: calavera del LCD en hacker; en claro/oscuro la misma calavera en trazo, con los ojos del color del modo
-                    if k.hacker {
-                        if let Some(t) = &self.skull {
-                            ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::splat(24.0)));
+                    // ojos de la calavera: rojos con el agente al mando, verdes con el dongle enlazado, apagados sin enlace
+                    let eyes = if matches!(turn, Some(crate::share::Turn::Agent { .. })) {
+                        k.err
+                    } else if self.linked() {
+                        k.ok
+                    } else {
+                        k.neutral
+                    };
+                    let eyes_tip = if matches!(turn, Some(crate::share::Turn::Agent { .. })) {
+                        t("tip.eyes_agent")
+                    } else if self.linked() {
+                        t("tip.eyes_link")
+                    } else {
+                        t("tip.eyes_off")
+                    };
+                    let skull = if k.hacker {
+                        if let Some(tex) = &self.skull {
+                            let r = ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(24.0)).sense(Sense::hover()));
+                            let s = r.rect.width() / 64.0;
+                            for x in [23.0, 41.0] {
+                                let c = r.rect.min + Vec2::new(x * s, 21.0 * s);
+                                ui.painter().circle_filled(c, 4.6 * s, Color32::BLACK);
+                                ui.painter().circle_filled(c, 3.6 * s, eyes);
+                            }
+                            Some(r)
+                        } else {
+                            None
                         }
                     } else {
-                        let r = icons::show(ui, Icon::Skull, 24.0, k.ink).rect;
-                        let s = r.width() / 24.0;
+                        let r = icons::show(ui, Icon::Skull, 24.0, k.ink);
+                        let s = r.rect.width() / 24.0;
                         for x in [8.0, 13.0] {
-                            ui.painter().rect_filled(Rect::from_min_size(r.min + Vec2::new(x * s, 10.0 * s), Vec2::splat(3.0 * s)), 0.0, mode_col);
+                            ui.painter().rect_filled(Rect::from_min_size(r.rect.min + Vec2::new(x * s, 10.0 * s), Vec2::splat(3.0 * s)), 0.0, eyes);
                         }
+                        Some(r)
+                    };
+                    if let Some(r) = skull {
+                        r.on_hover_text(eyes_tip);
                     }
                     ui.label(egui::RichText::new("RiotKVM").font(theme::bold(16.0)).color(k.ink));
                     if k.hacker {
@@ -1268,7 +1320,7 @@ impl App {
                     // acciones: con poco ancho se quedan en icono (el nombre sigue en la explicación)
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let agent_on = self.share.enabled();
-                    let full_w = if k.hacker { 520.0 } else { 600.0 } + if agent_on { 110.0 } else { 0.0 };
+                    let full_w = if k.hacker { 640.0 } else { 720.0 } + if agent_on { 110.0 } else { 0.0 };
                     let compact = ui.available_width() < full_w;
                     let icon = |i: Icon| if k.hacker && !compact { None } else { Some(i) };
                     let lbl = |s: String| if compact { String::new() } else { s };
@@ -1304,6 +1356,10 @@ impl App {
                             if kit::tip(r, t("sh.menu"), t("tip.agent"), STOP_KEYS, t("tip.stop_note")).clicked() {
                                 self.toggle_drawer(Drawer::Agent);
                             }
+                        }
+                        let r = kit::Btn::ghost(lbl(t("top.term").into()), self.drawer == Some(Drawer::Terminal)).icon_opt(icon(Icon::Terminal)).show(ui);
+                        if kit::tip(r, t("top.term"), t("tip.term"), &[], "").clicked() {
+                            self.toggle_drawer(Drawer::Terminal);
                         }
                     });
                     let _ = action;
@@ -1399,7 +1455,11 @@ impl App {
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let info = self.video.latest.info();
-                    ui.label(egui::RichText::new(if info.is_empty() { self.video.desc.clone() } else { info }).size(11.0).color(k.dim));
+                    // con poco ancho (cajón ancho abierto) se recorta: nunca pisa la pestaña
+                    if ui.available_width() > 60.0 {
+                        let r = ui.add(egui::Label::new(egui::RichText::new(if info.is_empty() { self.video.desc.clone() } else { info }).size(11.0).color(k.dim)).truncate());
+                        let _ = r;
+                    }
                 });
             });
             // marco del vídeo: su color dice quién manda
@@ -1566,11 +1626,18 @@ impl App {
             Drawer::Agent => t("sh.menu"),
             Drawer::Settings => t("top.settings"),
             Drawer::Tools => t("top.tools"),
+            Drawer::Terminal => t("top.term"),
         };
         let mut close = false;
-        egui::Panel::right("drawer")
-            .exact_size(400.0)
-            .resizable(false)
+        // se ensancha arrastrando el borde izquierdo (el terminal recuerda su ancho)
+        let term = d == Drawer::Terminal;
+        let pid = if term { "drawer-term" } else { "drawer" };
+        let max_w = (ctx.content_rect().width() - 360.0).max(380.0);
+        let panel = egui::Panel::right(pid)
+            .resizable(true)
+            .default_size(if term { self.termp.width } else { 400.0 })
+            .size_range(if term { 360.0..=max_w } else { 340.0..=max_w.min(720.0) });
+        let shown = panel
             .frame(egui::Frame::new().fill(k.surface).inner_margin(egui::Margin { left: 18, right: 14, top: 12, bottom: 12 }).stroke(egui::Stroke::new(1.0, if k.hacker { k.accent } else { k.line })))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -1583,7 +1650,14 @@ impl App {
                 });
                 ui.separator();
                 ui.add_space(4.0);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 match d {
+                    Drawer::Terminal => {
+                        let want = self.termp.body(ui, !self.captured, self.share.enabled());
+                        if want && self.captured {
+                            self.set_capture_why(ctx, false, "clic en el terminal");
+                        }
+                    }
                     Drawer::Video => self.video_body(ui),
                     Drawer::Paste => self.paste_body(ui, action),
                     Drawer::Agent => self.share.body(ui),
@@ -1609,7 +1683,13 @@ impl App {
                     }
                 }
             });
-        if close || ctx.input(|i| i.key_pressed(Key::Escape)) && !self.captured && !self.palette && self.job.is_none() {
+        grip(ui.painter(), shown.response.rect, k.line_strong);
+        if term {
+            let dragging = ctx.input(|i| i.pointer.primary_down());
+            self.termp.set_width(shown.response.rect.width(), dragging);
+        }
+        // Esc es del terminal mientras tiene el foco (vim, Claude Code...): no cierra el cajón
+        if close || ctx.input(|i| i.key_pressed(Key::Escape)) && !self.captured && !self.palette && self.job.is_none() && !(term && self.termp.focused) {
             if !(d == Drawer::Tools && self.tools.busy()) {
                 self.drawer = None;
             }

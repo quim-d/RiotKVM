@@ -381,7 +381,11 @@ fn fonts(hacker: bool) -> FontDefinitions {
     f.families.insert(FontFamily::Name("bold".into()), chain(strong));
     let mut m = vec!["jbm".to_string()];
     m.extend(fallback_mono);
-    f.families.insert(FontFamily::Monospace, m);
+    f.families.insert(FontFamily::Monospace, m.clone());
+    // negrita del terminal
+    let mut mb = vec!["jbm-b".to_string()];
+    mb.extend(m.into_iter().skip(1));
+    f.families.insert(FontFamily::Name("mono-b".into()), mb);
     f
 }
 

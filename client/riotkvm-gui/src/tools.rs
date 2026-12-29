@@ -139,7 +139,7 @@ impl Tools {
     }
 
     fn ui_name(&mut self, ui: &mut egui::Ui) {
-        ui.label(t("tl.name"));
+        field(ui, t("tl.name"));
         match self.name.clone() {
             DongleName::Unknown => {
                 ui.colored_label(theme::tk().dim, t("tl.name_offline"));
@@ -163,7 +163,7 @@ impl Tools {
                 });
             }
         }
-        ui.end_row();
+        ui.add_space(4.0);
     }
     /// Un solo canal para todos los hilos (consultas y trabajos), creado la primera vez.
     fn chan(&mut self, ctx: &egui::Context) -> ChanRep {
@@ -373,16 +373,17 @@ impl Tools {
 
     fn ui_firmware(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let busy = self.job.is_some();
-        egui::Grid::new("fw").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        // filas «etiqueta / valor» una debajo de otra: el valor se parte en líneas y nunca ensancha el cajón
+        {
             self.ui_name(ui);
-            ui.label(t("tl.installed"));
+            field(ui, t("tl.installed"));
             ui.label(match &self.installed {
                 Some(i) => i.describe(),
                 None if self.checking => t("tl.checking").into(),
                 None => "?".into(),
             });
-            ui.end_row();
-            ui.label(t("tl.published"));
+            ui.add_space(4.0);
+            field(ui, t("tl.published"));
             match &self.avail {
                 None => ui.label(if self.checking { t("tl.querying") } else { "?" }),
                 Some(Err(e)) if e.to_string().ends_with("(404)") => ui.colored_label(theme::tk().dim, t("tl.no_release")),
@@ -390,8 +391,8 @@ impl Tools {
                 Some(Ok(Availability::None { reason, .. })) => ui.colored_label(theme::warn(), reason),
                 Some(Ok(Availability::Offer(o))) => ui.label(format!("{} ({}, {}, SHA-256 {:?})", o.version, o.tag, o.asset, o.sha_source)),
             };
-            ui.end_row();
-        });
+            ui.add_space(4.0);
+        }
         ui.add_enabled_ui(!busy && !self.checking, |ui| {
             if ui.small_button(t("tl.check_again")).clicked() {
                 self.refresh_fw(ctx);
@@ -405,14 +406,14 @@ impl Tools {
             ui.radio_value(&mut self.source, FwSource::File, t("tl.src_file"));
             if self.source == FwSource::File {
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.file).hint_text(t("tl.file_hint")).desired_width(400.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.file).hint_text(t("tl.file_hint")).desired_width(f32::INFINITY));
                 });
                 ui.colored_label(theme::warn(), t("tl.file_warn"));
             }
+            field(ui, t("tl.port"));
             ui.horizontal(|ui| {
-                ui.label(t("tl.port"));
                 let sel = self.port.clone().unwrap_or_else(|| t("tl.port_auto").into());
-                egui::ComboBox::from_id_salt("fw-port").selected_text(sel).width(330.0).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("fw-port").selected_text(sel).truncate().width((ui.available_width() - 56.0).max(120.0)).show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.port, None, t("tl.port_auto"));
                     for p in &self.ports {
                         ui.selectable_value(&mut self.port, Some(p.name.clone()), p.label());
@@ -626,4 +627,9 @@ fn pct(p: &Progress) -> String {
     } else {
         format!("{} %", p.done * 100 / p.total.max(1))
     }
+}
+
+/// Etiqueta de una fila del cajón (encima de su valor).
+fn field(ui: &mut egui::Ui, label: &str) {
+    ui.label(egui::RichText::new(label).size(12.0).color(theme::tk().dim));
 }

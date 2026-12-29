@@ -16,6 +16,9 @@ mod icons;
 mod kit;
 mod settings;
 mod share;
+mod mcpinst;
+mod term;
+mod termpanel;
 mod theme;
 mod tools;
 

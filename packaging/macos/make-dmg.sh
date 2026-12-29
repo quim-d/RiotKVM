@@ -11,6 +11,10 @@ APP="$STAGE/RiotKVM.app"
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT"
 cp "$BIN/riotkvm-gui" "$APP/Contents/MacOS/riotkvm-gui"
+# el terminal integrado pone esta carpeta primero en el PATH: el CLI y el MCP del mismo build van dentro de la app
+cp "$BIN/riotkvm" "$APP/Contents/MacOS/riotkvm"
+cp "$BIN/riotkvm-mcp" "$APP/Contents/MacOS/riotkvm-mcp"
+chmod +x "$APP/Contents/MacOS/riotkvm" "$APP/Contents/MacOS/riotkvm-mcp"
 cp "$HERE/RiotKVM.icns" "$APP/Contents/Resources/RiotKVM.icns"
 sed "s/@VERSION@/$VERSION/g" "$HERE/Info.plist.in" > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
