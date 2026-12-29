@@ -1,0 +1,2 @@
+Logos monocromos de Simple Icons (https://simpleicons.org, rutas CC0 1.0).
+Claude es marca de Anthropic; OpenAI y Codex, de OpenAI. Se usan solo para identificar con qué agente se abre el terminal.

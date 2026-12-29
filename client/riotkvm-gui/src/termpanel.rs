@@ -40,6 +40,21 @@ impl Profile {
             Profile::Custom => t("tm.custom"),
         }
     }
+    /// Logo (Claude Code, Codex) o el ojo de buey (shell, orden propia).
+    pub fn mark(self, ui: &mut egui::Ui, size: f32, color: Color32) {
+        match self {
+            Profile::Claude => {
+                crate::icons::brand(ui, crate::icons::Brand::Claude, size, color);
+            }
+            Profile::Codex => {
+                crate::icons::brand(ui, crate::icons::Brand::OpenAi, size, color);
+            }
+            Profile::Shell | Profile::Custom => {
+                crate::icons::show(ui, Icon::Terminal, size, color);
+            }
+        }
+    }
+
     /// Nombre del agente ante el hub (lo que sale en el diálogo de permiso y en el historial).
     fn agent(self) -> String {
         match self {
@@ -152,11 +167,17 @@ impl TermPanel {
             self.start(&ctx);
         }
         let mut pick = self.profile;
+        let ink = theme::tk().ink;
         egui::ComboBox::from_id_salt("term-profile").selected_text(self.profile.label()).width(120.0).show_ui(ui, |ui| {
             for p in Profile::ALL {
-                ui.selectable_value(&mut pick, p, p.label());
+                ui.horizontal(|ui| {
+                    p.mark(ui, 14.0, ink);
+                    ui.selectable_value(&mut pick, p, p.label());
+                });
             }
         });
+        // el logo de lo que se abre, junto al selector (right_to_left: queda a su izquierda)
+        self.profile.mark(ui, 16.0, ink);
         if pick != self.profile {
             self.profile = pick;
             self.save();
@@ -174,8 +195,9 @@ impl TermPanel {
         for (i, p) in Profile::ALL.into_iter().enumerate() {
             let d = ["tm.shell_d", "tm.claude_d", "tm.codex_d", "tm.custom_d"][i];
             let on = self.profile == p;
+            // logos en tinta (blanco y negro); la tarjeta elegida ya se marca con su borde
             if kit::option_card(ui, on, theme::tk().accent, p.label(), t(d), |ui| {
-                crate::icons::show(ui, Icon::Terminal, 18.0, if on { theme::tk().accent } else { theme::tk().dim });
+                p.mark(ui, 18.0, if on { theme::tk().ink } else { theme::tk().dim });
             })
             .clicked()
             {
