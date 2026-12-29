@@ -27,9 +27,9 @@ constexpr size_t MAXW = 253;  // ATT_MTU preferido 256 - 3
 
 // op de CMD
 enum : uint8_t { OP_KEY_DOWN = 1, OP_KEY_UP, OP_RELEASE_ALL, OP_MOUSE_REL, OP_MOUSE_ABS, OP_BTN_REL, OP_BTN_ABS, OP_WHEEL,
-                 OP_PING = 0x10, OP_GET_STATE, OP_SET_MODE, OP_SET_LED, OP_SET_NAME, OP_SYNC };
+                 OP_PING = 0x10, OP_GET_STATE, OP_SET_MODE, OP_SET_LED, OP_SET_NAME, OP_SYNC, OP_GET_STATS };
 // op de EVT
-enum : uint8_t { EV_STATE = 0x81, EV_PONG, EV_ERR, EV_SYNCED };
+enum : uint8_t { EV_STATE = 0x81, EV_PONG, EV_ERR, EV_SYNCED, EV_STATS };
 enum : uint8_t { E_BUSY = 1, E_RANGE, E_UNKNOWN_OP, E_MALFORMED, E_NO_HOST, E_NO_HID, E_BOOT_PROTO, E_ROLLOVER };
 
 // UUID 7d0d1000-9b6e-4b7a-8d3f-2a5c6e1f00NN en orden LSB primero
@@ -112,6 +112,22 @@ void stateBytes(uint8_t* o) {  // 3 bytes
 
 uint8_t lastState[3] = {0xFF, 0xFF, 0xFF};
 uint32_t lastStateMs = 0;
+// Contadores por BLE (#4): tres paginas para que cada notificacion quepa en el MTU minimo (23 -> 20 B de datos).
+void sendStats() {
+  uint32_t sent[3], fail[3], busy;
+  kvmhid::reportCounts(sent, fail, &busy);
+  const uint32_t pages[3][4] = {
+    {sent[0], fail[0], sent[1], fail[1]},
+    {sent[2], fail[2], busy, kvmhid::stats().bootDropped},
+    {st.records, st.dropped, st.malformed + st.unknown, st.connects},
+  };
+  for (uint8_t i = 0; i < 3; i++) {
+    uint8_t b[19] = {EV_STATS, 17, i};
+    for (int k = 0; k < 4; k++) { uint32_t v = pages[i][k]; b[3 + k * 4] = v; b[4 + k * 4] = v >> 8; b[5 + k * 4] = v >> 16; b[6 + k * 4] = v >> 24; }
+    notifyRaw(b, sizeof b);
+  }
+}
+
 void sendState() {
   uint8_t b[5] = {EV_STATE, 3};
   stateBytes(b + 2);
@@ -210,6 +226,10 @@ void execute(const uint8_t* d, size_t n) {
         if (len < 1 || p[0] != len - 1) { err = E_MALFORMED; break; }
         if (!devname::set(p + 1, p[0])) err = E_RANGE;
         break;
+      case OP_GET_STATS: // [] leer, [1] poner a cero; responde 3 EVT STATS (page:u8 + 4 x u32: cabe con MTU 23)
+        if (len > 1 || (len == 1 && p[0] != 1)) { err = E_MALFORMED; break; }
+        if (len == 1) { kvmhid::resetStats(); resetStats(); }
+        sendStats(); break;
       case OP_SYNC:      // seq:u16; respuesta EVT SYNCED cuando el host ha recogido lo anterior
         if (len != 2) { err = E_MALFORMED; break; }
         sync_.on = true; sync_.conn = cur; sync_.seq[0] = p[0]; sync_.seq[1] = p[1]; sync_.t0 = millis();
@@ -242,7 +262,7 @@ int chrAccess(uint16_t conn, uint16_t, struct ble_gatt_access_ctxt* ctxt, void* 
     return 0;
   }
   if (which == 4 && ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {    // INFO
-    uint16_t caps = 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100;   // bit6 = SET_LED, bit7 = SET_NAME, bit8 = SYNC
+    uint16_t caps = 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100 | 0x200;   // bit6 = SET_LED, bit7 = SET_NAME, bit8 = SYNC, bit9 = GET_STATS
     ledcfg::Cfg l = ledcfg::get();
     char nm[devname::MAX_LEN + 1]; devname::get(nm, sizeof nm);
     size_t nl = strlen(nm);

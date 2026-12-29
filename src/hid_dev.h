@@ -44,6 +44,9 @@ int repDiag(char* b, size_t n);     // diagnostico: informes por ID (1 kbd, 2 re
 uint8_t leds();
 const Stats& stats();
 void resetStats();
+// Informes recogidos y rechazados por el endpoint, por tipo: [0] teclado, [1] raton relativo, [2] raton absoluto
+// (para GET_STATS por BLE). `busy` = informes perdidos con BUSY (cola llena o host que no los recoge).
+void reportCounts(uint32_t sent[3], uint32_t fail[3], uint32_t* busy);
 bool bootProtocol();                // el host puso HID_PROTOCOL_BOOT (BIOS)
 
 }  // namespace kvmhid

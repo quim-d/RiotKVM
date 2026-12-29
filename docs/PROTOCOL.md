@@ -93,6 +93,7 @@ Una escritura (o notificacion) es una **secuencia de registros** concatenados, s
 | 0x13 | SET_LED | 5 | `mode:u8, r:u8, g:u8, b:u8, bright:u8` | Luz: `mode` 0 = auto (color segun estado), 1 = color fijo `r,g,b` al `bright` % (0..100), 2 = apagado (en auto/apagado `r,g,b,bright` se guardan igual: son el color fijo para la proxima vez). `mode > 2` o `bright > 100` -> ERR RANGE. **Persistente**: se guarda en NVS (sobrevive a reinicios; si nunca se ha tocado, auto). Sin respuesta (como SET_MODE); el estado se lee en INFO [8..12]. Firmware 1.2.0+ (INFO caps bit6); uno anterior responde ERR UNKNOWN_OP y el cliente lo muestra como "el firmware no admite control de la luz: actualizalo" |
 | 0x14 | SET_NAME | 1..21 | `n:u8, nombre:n bytes` | Nombre del dongle: 1..20 de `A-Z a-z 0-9 . _ -` (`n = 0` = volver a `RiotKVM`). Fuera de eso -> ERR RANGE; `n != len-1` -> ERR MALFORMED. **Persistente** (NVS). Se aplica al momento: nombre GAP nuevo y re-anuncio con el scan response nuevo **sin reiniciar** ni cortar al cliente. Sin respuesta (como SET_LED); el nombre se lee en INFO [13..]. Firmware 1.3.0+ (INFO caps bit7); uno anterior responde ERR UNKNOWN_OP ("el firmware no admite renombrar el dongle: actualizalo") |
 | 0x15 | SYNC | 2 | `seq:u16` | (1.4.0+, caps bit8) Barrera: responde EVT SYNCED cuando el host USB ha recogido **todos** los informes anteriores, o con error si no lo hace en 1,5 s |
+| 0x16 | GET_STATS | 0 o 1 | `[reset:u8 = 1]` | (caps bit9) Contadores: responde 3 EVT STATS (páginas 0, 1 y 2). Con `1` los pone a cero antes (los mismos que `stats reset` por CDC). Otro valor -> ERR MALFORMED. Un firmware anterior responde ERR UNKNOWN_OP y el cliente lo explica |
 
 El estado de teclas/botones es **persistente en el dongle** (KEY_DOWN deja la tecla pulsada hasta KEY_UP/RELEASE_ALL/desconexion). Maximo 6 teclas no modificadoras a la vez.
 
@@ -105,6 +106,7 @@ Modos: **A** = solo SD (MSC), **B** = solo teclado+ratones HID, **C** = ambos. E
 | 0x82 | PONG | 6 | `seq:u16, t_us:u32` (microsegundos del dongle desde el arranque, tomados al procesar el ping) |
 | 0x83 | ERR | 2 | `op:u8, code:u8` |
 | 0x84 | SYNCED | 3 | `seq:u16, code:u8` (0 = todo recogido; 1 `BUSY` = el host no lo recoge; 5 `NO_HOST`) |
+| 0x85 | STATS | 17 | `page:u8, 4 × u32` (LE). Página 0: `kbd_n, kbd_fail, rel_n, rel_fail`; 1: `abs_n, abs_fail, busy_drop, boot_drop`; 2: `ble_rec, ble_drop, ble_bad, ble_conn`. `*_n` = informes que el endpoint USB ha aceptado, `*_fail` = rechazados, `busy_drop` = perdidos con BUSY, `boot_drop` = de ratón descartados en boot protocol, `ble_rec`/`ble_drop`/`ble_bad` = registros BLE recibidos, descartados y malformados o desconocidos, `ble_conn` = conexiones. Cada página cabe en una notificación con MTU 23 |
 
 `flags` de STATE: bit0 = host USB enumerado, bit1 = host USB suspendido, bit2 = SD presente (lista), bit3 = host en boot protocol (BIOS), bit4 = HID disponible en el modo actual, bit5 = SD disponible en el modo actual. `leds`: bits del informe LED del teclado (bit0 NumLock, bit1 CapsLock, bit2 ScrollLock). `mode`: 0=A, 1=B, 2=C.
 STATE se envia al suscribirse, ante GET_STATE y **cada vez que cambia** algo de lo anterior (agrupado, como mucho cada ~20 ms).
@@ -115,7 +117,7 @@ Codigos ERR: 1 `BUSY` (informe perdido: endpoint ocupado/host suspendido que no 
 [0] proto_version = 1
 [1] fw_major   [2] fw_minor
 [3] mode       (0=A,1=B,2=C)
-[4..5] caps u16: bit0 teclado, bit1 raton rel, bit2 raton abs, bit3 MSC/SD, bit4 SET_MODE, bit5 PING, bit6 SET_LED, bit7 SET_NAME, bit8 SYNC (1.4.0+)
+[4..5] caps u16: bit0 teclado, bit1 raton rel, bit2 raton abs, bit3 MSC/SD, bit4 SET_MODE, bit5 PING, bit6 SET_LED, bit7 SET_NAME, bit8 SYNC (1.4.0+), bit9 GET_STATS
 [6] fw_patch
 [7] reservado (0)
 [8] led_mode (0 auto, 1 fijo, 2 apagado)   [9] r  [10] g  [11] b  [12] bright (0..100)    <- solo 1.2.0+

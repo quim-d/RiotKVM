@@ -244,9 +244,16 @@ fn ble_mock_status_info_ping_and_keys() {
 
 #[test]
 fn ble_mock_refuses_serial_only_commands_with_a_clear_error() {
-    let o = invoke_full(&["-p", "ble-mock", "stats"], "", None, vec![]);
+    let o = invoke_full(&["-p", "ble-mock", "raw", "bootloader"], "", None, vec![]);
     assert_eq!(o.code, 2);
     assert!(o.stderr.contains("solo existe por CDC"), "{}", o.stderr);
+}
+
+#[test]
+fn stats_por_ble() {
+    let o = invoke_full(&["-p", "ble-mock", "stats"], "", None, vec![]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(o.stdout.contains("kbd_n=") && o.stdout.contains("abs_fail=") && o.stdout.contains("ble_rec="), "{}", o.stdout);
 }
 
 #[test]

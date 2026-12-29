@@ -79,7 +79,7 @@ riotkvm screen -o p.png               # pantalla del servidor (capturadora); no 
 riotkvm wait change|stable [--timeout 30] [--quiet 1]   # 0 = ocurrió, 1 = venció el plazo
 riotkvm daemon status|stop            # quién tiene el dongle; cerrar el servicio
 riotkvm raw kd 0x04                   # orden cruda (depuración)
-riotkvm info ; riotkvm stats [--reset]   # versión/tiempos y contadores del firmware (etapa 1)
+riotkvm info ; riotkvm stats [--reset]   # versión/tiempos y contadores del firmware; por BLE (firmware con GET_STATS) da los informes enviados y fallidos por tipo
 riotkvm led auto | off | ff8800 [--brillo 60]   # luz del dongle (firmware 1.2.0+, se guarda en él); sin valor, la muestra; GUI: Ajustes > Luz
 riotkvm name [NUEVO]                            # nombre del dongle (firmware 1.3.0+, se guarda en él; es su nombre BLE, se le sigue buscando por UUID); GUI: Tools > Firmware del dongle
 riotkvm run macro.riotkvm [--dry-run]    # macros; '-' = stdin

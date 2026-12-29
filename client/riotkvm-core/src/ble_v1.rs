@@ -28,13 +28,26 @@ pub const SET_LED: u8 = 0x13;
 pub const SET_NAME: u8 = 0x14;
 /// Barrera (firmware 1.4.0+): `seq`. El dongle responde SYNCED cuando el PC ha recogido todo lo anterior.
 pub const SYNC: u8 = 0x15;
+/// Contadores (firmware con caps bit9): payload vacío = leer, `[1]` = poner a cero. Responde con 3 EVT STATS.
+pub const GET_STATS: u8 = 0x16;
 // EVT
 pub const STATE: u8 = 0x81;
 pub const PONG: u8 = 0x82;
 pub const ERR: u8 = 0x83;
 pub const SYNCED: u8 = 0x84;
+/// Una página de contadores: `page:u8` + 4 × u32 (cabe con MTU 23).
+pub const STATS: u8 = 0x85;
 /// Bit de `caps` (INFO) que anuncia SYNC.
 pub const CAP_SYNC: u16 = 0x100;
+/// Bit de `caps` (INFO) que anuncia GET_STATS.
+pub const CAP_STATS: u16 = 0x200;
+/// Nombres de los contadores de las páginas 0, 1 y 2 de EVT STATS (en el orden del payload).
+pub const STATS_NAMES: [[&str; 4]; 3] = [
+    ["kbd_n", "kbd_fail", "rel_n", "rel_fail"],
+    ["abs_n", "abs_fail", "busy_drop", "boot_drop"],
+    ["ble_rec", "ble_drop", "ble_bad", "ble_conn"],
+];
+const STATS_OLD_FW: &str = "el firmware del dongle no da contadores por BLE (es anterior a GET_STATS): actualízalo, o usa -p COMx con el dongle enchufado a este equipo";
 
 /// Un registro `[op][len][payload]`.
 pub fn record(op: u8, payload: &[u8]) -> Vec<u8> {
@@ -119,7 +132,7 @@ pub fn info_text(b: &[u8]) -> String {
         return format!("info ilegible ({} bytes)", b.len());
     }
     let caps = u16::from_le_bytes([b[4], b[5]]);
-    let names = ["teclado", "raton-rel", "raton-abs", "msc/sd", "set-mode", "ping", "luz", "nombre", "confirma"];
+    let names = ["teclado", "raton-rel", "raton-abs", "msc/sd", "set-mode", "ping", "luz", "nombre", "confirma", "stats"];
     let c: Vec<&str> = names.iter().enumerate().filter(|(i, _)| caps & (1 << i) != 0).map(|(_, n)| *n).collect();
     let fw = crate::FwVersion::from_info(b).expect("len >= 6");
     let led = crate::Led::from_info_bytes(b).map(|l| format!(" led={l}")).unwrap_or_default();
@@ -132,19 +145,18 @@ fn num(it: &mut std::str::SplitWhitespace, name: &str) -> Result<i64> {
     parse_int0(t).ok_or_else(|| Error::Usage(format!("{name} no es un entero: {t}")))
 }
 
-pub struct BleV1;
+#[derive(Default)]
+pub struct BleV1 {
+    /// Páginas de EVT STATS recibidas hasta ahora.
+    stats: [Option<[u32; 4]>; 3],
+}
 
 impl BleV1 {
     pub fn new() -> BleV1 {
-        BleV1
+        BleV1::default()
     }
 }
 
-impl Default for BleV1 {
-    fn default() -> Self {
-        BleV1
-    }
-}
 
 /// Un registro que se puede fusionar con el siguiente (movimiento de ratón).
 fn merge_records(a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
@@ -186,6 +198,11 @@ fn merge_records(a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
         }
         _ => None,
     }
+}
+
+/// Contadores de EVT STATS como texto `clave=valor` (como el `stats` del CDC).
+pub fn stats_text(pages: &[[u32; 4]; 3]) -> String {
+    STATS_NAMES.iter().zip(pages).flat_map(|(n, v)| n.iter().zip(v).map(|(n, v)| format!("{n}={v}"))).collect::<Vec<_>>().join(" ")
 }
 
 impl Codec for BleV1 {
@@ -266,7 +283,12 @@ impl Codec for BleV1 {
                 one(SET_LED, &l.payload())
             }
             "name" => one(SET_NAME, &crate::name::payload(&crate::name::validate(rest)?)),
-            "stats" | "bootloader" => Err(Error::Usage(format!("'{cmd}' solo existe por CDC (serie): usa -p COMx"))),
+            "stats" => {
+                self.stats = Default::default();
+                let reset = rest.trim() == "reset";
+                Ok(Encoded { action: Action::Frames(vec![record(GET_STATS, if reset { &[1] } else { &[] })]), reply: true })
+            }
+            "bootloader" => Err(Error::Usage(format!("'{cmd}' solo existe por CDC (serie): usa -p COMx"))),
             other => Err(Error::Usage(format!("orden desconocida para BLE: {other:?}"))),
         }
     }
@@ -286,6 +308,15 @@ impl Codec for BleV1 {
                     seq: u16::from_le_bytes([p[0], p[1]]) as u32,
                     err: (p[2] != 0).then(|| format!("el PC no ha recogido lo enviado: err {}{}", err_name(p[2]), err_hint(p[2]))),
                 }),
+                (STATS, 17) if (p[0] as usize) < 3 => {
+                    let v = |i: usize| u32::from_le_bytes([p[1 + i * 4], p[2 + i * 4], p[3 + i * 4], p[4 + i * 4]]);
+                    self.stats[p[0] as usize] = Some([v(0), v(1), v(2), v(3)]);
+                    if self.stats.iter().all(Option::is_some) {
+                        out.push(Decoded::Reply(stats_text(&self.stats.map(Option::unwrap))));
+                        self.stats = Default::default();
+                    }
+                }
+                (ERR, 2) if p[0] == GET_STATS && p[1] == 3 => out.push(Decoded::Err(STATS_OLD_FW.into())),
                 (ERR, 2) if p[0] == SET_LED && p[1] == 3 => out.push(Decoded::Err(crate::led::UNSUPPORTED.into())),
                 (ERR, 2) if p[0] == SET_NAME && p[1] == 3 => out.push(Decoded::Err(crate::name::UNSUPPORTED.into())),
                 (ERR, 2) => out.push(Decoded::Err(format!("el dongle notificó err {} (op 0x{:02x}){}", err_name(p[1]), p[0], err_hint(p[1])))),
@@ -365,6 +396,8 @@ pub mod sim {
         pub name: Option<String>,
         /// Admite SYNC (firmware 1.4.0). `false` = simula uno anterior.
         pub sync: bool,
+        /// Admite GET_STATS (caps bit9). `false` = simula un firmware anterior.
+        pub stats: bool,
         /// Las próximas N órdenes de teclado se pierden con ERR BUSY.
         pub busy: u32,
         pub t0: Option<std::time::Instant>,
@@ -376,7 +409,7 @@ pub mod sim {
     impl Sim {
         /// Estado inicial: host enumerado, HID y SD disponibles, modo C.
         pub fn new() -> Sim {
-            Sim(Arc::new(Mutex::new(SimState { mode: 2, flags: 0b0011_0101, t0: Some(std::time::Instant::now()), led: Some([0, 0, 255, 70, 35]), name: Some(crate::name::DEFAULT.into()), sync: true, ..Default::default() })))
+            Sim(Arc::new(Mutex::new(SimState { mode: 2, flags: 0b0011_0101, t0: Some(std::time::Instant::now()), led: Some([0, 0, 255, 70, 35]), name: Some(crate::name::DEFAULT.into()), sync: true, stats: true, ..Default::default() })))
         }
         pub fn state(&self) -> SimState {
             self.0.lock().unwrap().clone()
@@ -399,6 +432,9 @@ pub mod sim {
                     if s.sync {
                         b[2] = 4; // 1.4.0
                         b[5] |= 1;
+                    }
+                    if s.sync && s.stats {
+                        b[5] |= 2; // GET_STATS
                     }
                 }
             }
@@ -480,6 +516,18 @@ pub mod sim {
                     }
                     (SYNC, 2) if s.sync => evts.extend(record(SYNCED, &[p[0], p[1], if !host { 5 } else { 0 }])),
                     (GET_STATE, 0) => evts.extend(record(STATE, &[s.flags, s.leds, s.mode])),
+                    (GET_STATS, 0 | 1) if s.stats => {
+                        if p.first() == Some(&1) {
+                            s.log.clear();
+                        }
+                        let n = |o: u8| s.log.iter().filter(|(op, _)| *op == o).count() as u32;
+                        let pages = [[n(KEY_DOWN) + n(KEY_UP), 0, n(MOUSE_REL), 0], [n(MOUSE_ABS), 0, 0, 0], [s.log.len() as u32, 0, 0, 1]];
+                        for (i, pg) in pages.iter().enumerate() {
+                            let mut b = vec![i as u8];
+                            pg.iter().for_each(|v| b.extend_from_slice(&v.to_le_bytes()));
+                            evts.extend(record(STATS, &b));
+                        }
+                    }
                     (SET_MODE, 1) if p[0] <= 2 => {
                         s.mode = p[0];
                         evts.extend(record(STATE, &[s.flags, s.leds, s.mode]));
@@ -527,6 +575,32 @@ pub mod sim {
 mod tests {
     use super::*;
 
+    #[test]
+    fn stats_por_ble_y_firmware_anterior() {
+        let sim = sim::Sim::new();
+        let mut c = BleV1::new();
+        for l in ["kd 4", "ku 4", "ma 100 200", "mm 1 1"] {
+            for f in enc(&mut c, l) {
+                sim.handle(&f);
+            }
+        }
+        let f = enc(&mut c, "stats");
+        assert_eq!(f, vec![vec![GET_STATS, 0]]);
+        let mut out = Vec::new();
+        for e in sim.handle(&f[0]) {
+            out.extend(c.decode(&e));
+        }
+        match out.as_slice() {
+            [Decoded::Reply(r)] => assert_eq!(r, "kbd_n=2 kbd_fail=0 rel_n=1 rel_fail=0 abs_n=1 abs_fail=0 busy_drop=0 boot_drop=0 ble_rec=5 ble_drop=0 ble_bad=0 ble_conn=1"),
+            o => panic!("{o:?}"),
+        }
+        assert_eq!(enc(&mut c, "stats reset"), vec![vec![GET_STATS, 1, 1]]);
+        // un firmware anterior responde UNKNOWN_OP: mensaje claro
+        let old = c.decode(&record(ERR, &[GET_STATS, 3]));
+        assert!(matches!(old.as_slice(), [Decoded::Err(m)] if m.contains("anterior a GET_STATS")), "{old:?}");
+        assert!(info_text(&sim.info_bytes()).ends_with("confirma,stats led=auto name=RiotKVM"), "{}", info_text(&sim.info_bytes()));
+    }
+
     fn enc(c: &mut BleV1, l: &str) -> Vec<Vec<u8>> {
         match c.encode(l).unwrap().action {
             Action::Frames(f) => f,
@@ -536,7 +610,7 @@ mod tests {
 
     #[test]
     fn keyboard_and_buttons() {
-        let mut c = BleV1;
+        let mut c = BleV1::new();
         assert_eq!(enc(&mut c, "kd 0x04"), vec![vec![0x01, 1, 0x04]]);
         assert_eq!(enc(&mut c, "ku 0xE0"), vec![vec![0x02, 1, 0xE0]]);
         assert_eq!(enc(&mut c, "kall"), vec![vec![0x03, 0]]);
@@ -548,7 +622,7 @@ mod tests {
 
     #[test]
     fn mouse_records() {
-        let mut c = BleV1;
+        let mut c = BleV1::new();
         assert_eq!(enc(&mut c, "mm -5 3 0"), vec![vec![0x04, 2, (-5i8) as u8, 3]]);
         assert_eq!(enc(&mut c, "mm 1 2 -1"), vec![vec![0x04, 4, 1, 2, 0xFF, 0]]);
         assert_eq!(enc(&mut c, "ma 32767 0 0"), vec![vec![0x05, 4, 0xFF, 0x7F, 0, 0]]);
@@ -560,18 +634,18 @@ mod tests {
 
     #[test]
     fn requests_and_unsupported() {
-        let mut c = BleV1;
+        let mut c = BleV1::new();
         let s = c.encode("status").unwrap();
         assert!(s.reply && matches!(s.action, Action::Frames(ref f) if f == &vec![vec![0x11, 0]]));
         assert!(matches!(c.encode("info").unwrap().action, Action::ReadInfo));
-        assert!(matches!(c.encode("stats"), Err(Error::Usage(_))));
+        assert!(matches!(c.encode("bootloader"), Err(Error::Usage(_))));
         assert_eq!(enc(&mut c, "mode C"), vec![vec![0x12, 1, 2]]);
         assert_eq!(c.ping(0x1_0003), Some(vec![0x10, 2, 3, 0]));
     }
 
     #[test]
     fn led_records_info_and_old_firmware() {
-        let mut c = BleV1;
+        let mut c = BleV1::new();
         assert_eq!(enc(&mut c, "led auto"), vec![vec![SET_LED, 5, 0, 0, 0, 0, 0]]);
         assert_eq!(enc(&mut c, "led off"), vec![vec![SET_LED, 5, 2, 0, 0, 0, 0]]);
         assert_eq!(enc(&mut c, "led FF8800 60"), vec![vec![SET_LED, 5, 1, 0xFF, 0x88, 0, 60]]);
@@ -594,14 +668,14 @@ mod tests {
 
     #[test]
     fn name_records_info_and_old_firmware() {
-        let mut c = BleV1;
+        let mut c = BleV1::new();
         assert_eq!(enc(&mut c, "name Rack-3"), vec![[vec![SET_NAME, 7, 6], b"Rack-3".to_vec()].concat()]);
         assert!(c.encode("name con espacio").is_err());
         assert!(c.encode("name 123456789012345678901").is_err());
         assert!(c.encode("name").is_err());
         // INFO de 1.3.0: caps bit7 y name=
         let sim = sim::Sim::new();
-        assert_eq!(info_text(&sim.info_bytes()), "proto=1 fw=1.4.0 mode=C caps=teclado,raton-rel,raton-abs,msc/sd,set-mode,ping,luz,nombre,confirma led=auto name=RiotKVM");
+        assert_eq!(info_text(&sim.info_bytes()), "proto=1 fw=1.4.0 mode=C caps=teclado,raton-rel,raton-abs,msc/sd,set-mode,ping,luz,nombre,confirma,stats led=auto name=RiotKVM");
         assert_eq!(c.info_name(&sim.info_bytes()), Some("RiotKVM".into()));
         // simulador: aplica, valida y len 0 vuelve a RiotKVM
         assert!(sim.handle(&enc(&mut c, "name Rack3").concat()).is_empty());
@@ -621,7 +695,7 @@ mod tests {
 
     #[test]
     fn type_expands_with_us_layout() {
-        let mut c = BleV1;
+        let mut c = BleV1::new();
         let f = enc(&mut c, "type Ab");
         // 'A' = shift+a: kd shift, kd a, ku a, ku shift; 'b' = kd b, ku b
         let flat: Vec<(u8, u8)> = f.iter().map(|r| (r[0], r[2])).collect();
@@ -630,7 +704,7 @@ mod tests {
 
     #[test]
     fn decode_state_pong_err() {
-        let mut c = BleV1;
+        let mut c = BleV1::new();
         // STATE: host+suspend no, sd, hid, sd avail; leds caps; mode C
         let evt = [record(STATE, &[0b0011_0101, 0x02, 2]), record(PONG, &[7, 0, 0x10, 0x27, 0, 0]), record(ERR, &[0x01, 5])].concat();
         let d = c.decode(&evt);
@@ -673,7 +747,7 @@ mod tests {
     #[test]
     fn sim_dongle_follows_the_spec() {
         let sim = sim::Sim::new();
-        let mut c = BleV1;
+        let mut c = BleV1::new();
         let w = [enc(&mut c, "kd 4"), enc(&mut c, "kd 0xE0"), enc(&mut c, "mm 3 4 0"), enc(&mut c, "mba 1")].concat().concat();
         assert!(sim.handle(&w).is_empty());
         let s = sim.state();
@@ -707,7 +781,7 @@ mod tests {
         use crate::transport::{LinkState, Transport};
         let d = MockDongle::new();
         d.set_info(&[2, 0, 1, 2, 0, 0, 0, 0]);
-        let t = BleTransport::spawn(d.connector(), Box::new(BleV1), BleOptions::default());
+        let t = BleTransport::spawn(d.connector(), Box::new(BleV1::new()), BleOptions::default());
         // espera por condición (hasta 20 s), no un sleep fijo
         let t0 = std::time::Instant::now();
         loop {
@@ -720,7 +794,7 @@ mod tests {
         drop(t);
         // y con v1 la orden `info` devuelve la lectura de INFO ya formateada
         let d = MockDongle::new();
-        let mut t = BleTransport::open(d.connector(), Box::new(BleV1), BleOptions::default(), std::time::Duration::from_secs(20)).unwrap();
+        let mut t = BleTransport::open(d.connector(), Box::new(BleV1::new()), BleOptions::default(), std::time::Duration::from_secs(20)).unwrap();
         let r = t.send("info", true).unwrap().unwrap();
         assert!(r.starts_with("proto=1 fw=0.1.0 mode=C caps=teclado,raton-rel,raton-abs"), "{r}");
         assert_eq!(crate::FwVersion::from_info_reply(&r), Some(crate::FwVersion::new(0, 1, 0)));

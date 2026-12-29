@@ -324,6 +324,12 @@ int repDiag(char* b, size_t n) {   // por ID: informes enviados, fallos y ultimo
 bool pending() { return (!kq.empty() || !rq.empty() || !aq.empty()) && canSend(); }
 uint8_t leds() { return g_leds; }
 const Stats& stats() { return st; }
+void reportCounts(uint32_t sent[3], uint32_t fail[3], uint32_t* busy) {
+  const uint8_t ids[3] = {RID_KBD, RID_REL, RID_ABS};
+  uint32_t f = 0;
+  for (int i = 0; i < 3; i++) { sent[i] = repCnt[ids[i]]; fail[i] = repFail[ids[i]]; f += fail[i]; }
+  *busy = st.failed > f ? st.failed - f : 0;
+}
 void resetStats() { st = Stats{}; hq = Hist{}; hd = Hist{}; memset(repCnt, 0, sizeof repCnt); memset(repFail, 0, sizeof repFail); }
 void setRx(int64_t us) { g_rx = us; }
 void markExec() { if (g_rx) histAdd(hq, esp_timer_get_time() - g_rx); }
