@@ -301,21 +301,26 @@ impl Settings {
         }
         ui.add_space(8.0);
         kit::section(ui, t("s.os_title"));
-        ui.label(egui::RichText::new(t("s.os_hint")).color(theme::tk().dim));
-        ui.add_space(6.0);
         let before = self.compat;
-        // el mismo control que en la barra superior, con el nombre de cada uno al pasar el ratón
-        let items: Vec<kit::Seg> = TargetOs::ALL.iter().map(|&o| kit::Seg { mark: kit::Mark::Os(o), label: String::new(), sub: None }).collect();
-        let (picked, resps) = kit::seg_compact(ui, &items, self.compat.os.and_then(|o| TargetOs::ALL.iter().position(|&x| x == o)));
-        for (r, o) in resps.into_iter().zip(TargetOs::ALL) {
-            r.on_hover_text(o.label());
-        }
-        if let Some(i) = picked {
-            let o = TargetOs::ALL[i];
-            self.compat = Compat { os: Some(o), via_rel: o.abs_buttons_via_rel() };
-        }
-        if let Some(o) = self.compat.os {
-            ui.label(egui::RichText::new(o.label()).size(12.0).color(theme::tk().dim));
+        // las mismas tarjetas que el ratón: logo, nombre y por dónde salen los clics
+        for o in TargetOs::ALL {
+            let on = self.compat.os == Some(o);
+            let desc = match o {
+                TargetOs::Windows => t("os.win_d"),
+                TargetOs::Macos => t("os.mac_d"),
+                TargetOs::LinuxX11 => t("os.x11_d"),
+                TargetOs::LinuxWayland => t("os.wl_d"),
+            };
+            let fill = if on { theme::over(k.surface, theme::tint(k.accent)) } else { k.surface };
+            if kit::option_card(ui, on, k.accent, o.label(), desc, |ui| {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                icons::paint_os(ui, o, r, if on { k.accent } else { k.dim }, fill);
+            })
+            .clicked()
+                && !on
+            {
+                self.compat = Compat { os: Some(o), via_rel: o.abs_buttons_via_rel() };
+            }
         }
         ui.add_space(6.0);
         egui::CollapsingHeader::new(t("s.advanced")).id_salt("advanced").default_open(self.compat.os.is_none()).show(ui, |ui| {
