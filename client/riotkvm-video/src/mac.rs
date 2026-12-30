@@ -280,8 +280,10 @@ pub fn run(index: usize, mode: &Mode, latest: &Latest) -> Result<(), String> {
             last = n; // solo el último cuadro
         }
         let arrived = Instant::now();
-        let (w, h) = (cam.w as usize, cam.h as usize);
         let data = last.0;
+        // la capturadora puede cambiar de tamaño por su cuenta (otro programa la abrió a 720p, cambió la señal HDMI): si
+        // el cuadro no mide lo pedido pero sí un tamaño conocido exacto, se usa ese en vez de descartarlo
+        let (w, h) = frame_size(data.len(), cam.w as usize, cam.h as usize);
         let stride = if h > 0 { data.len() / h } else { 0 };
         // Además de que quepa, el relleno por fila tiene que ser pequeño: un cuadro de otro tamaño (p. ej. 1080p leído
         // como 720p) daría un `stride` enorme y una imagen con filas desplazadas y colores mezclados.
@@ -296,8 +298,32 @@ pub fn run(index: usize, mode: &Mode, latest: &Latest) -> Result<(), String> {
         let t = Instant::now();
         let rgba = crate::bgra_to_rgba_in_place(data, w, h, stride);
         let decode = t.elapsed();
-        latest.publish(Frame { w: cam.w, h: cam.h, rgba, seq, arrived, decode });
+        latest.publish(Frame { w: w as u32, h: h as u32, rgba, seq, arrived, decode });
         seq += 1;
     }
     Ok(())
+}
+
+/// Tamaño del cuadro BGRA: el pedido si cabe (con el relleno por fila de AVFoundation); si no, el primer tamaño habitual
+/// de capturadora cuyo BGRA mide exactamente `len`.
+fn frame_size(len: usize, w: usize, h: usize) -> (usize, usize) {
+    let fits = |w: usize, h: usize| h > 0 && len / h >= w * 4 && len / h < w * 4 + 256;
+    if fits(w, h) {
+        return (w, h);
+    }
+    const SIZES: [(usize, usize); 12] = [
+        (1920, 1080), (1280, 720), (3840, 2160), (2560, 1440), (1600, 900), (1366, 768),
+        (1360, 768), (1280, 1024), (1024, 768), (800, 600), (720, 480), (640, 480),
+    ];
+    SIZES.into_iter().find(|&(cw, ch)| len == cw * ch * 4).unwrap_or((w, h))
+}
+
+#[cfg(test)]
+mod size_tests {
+    #[test]
+    fn adopts_the_real_size() {
+        assert_eq!(super::frame_size(1280 * 720 * 4, 1920, 1080), (1280, 720));
+        assert_eq!(super::frame_size(1920 * 1080 * 4, 1920, 1080), (1920, 1080));
+        assert_eq!(super::frame_size(1920 * 64 * 4 + 1080 * 0, 1920, 1080), (1920, 1080));
+    }
 }
