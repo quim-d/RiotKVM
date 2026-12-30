@@ -48,7 +48,7 @@ impl Plan {
 
 /// Particiones como `format_ventoy_disk_mbr` con `reserve_mb = 0`.
 pub fn plan(disk_bytes: u64) -> Result<Plan> {
-    if disk_bytes % SECTOR != 0 {
+    if !disk_bytes.is_multiple_of(SECTOR) {
         return Err(Error::msg("el tamaño del disco no es múltiplo de 512"));
     }
     let n = disk_bytes / SECTOR;

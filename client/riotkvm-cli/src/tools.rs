@@ -67,7 +67,7 @@ impl CliRep {
 impl Reporter for CliRep {
     fn progress(&self, p: Progress) {
         let mut l = self.last.lock().unwrap();
-        let pct = if p.total > 0 { p.done * 100 / p.total } else { u64::MAX };
+        let pct = (p.done * 100).checked_div(p.total).unwrap_or(u64::MAX);
         if p.stage != l.0 {
             *l = (p.stage.clone(), pct, Instant::now());
             put(&self.err, &format!("· {}", p.stage));
