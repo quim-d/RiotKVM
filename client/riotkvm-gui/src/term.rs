@@ -84,6 +84,8 @@ impl Terminal {
         let mut env = launch.env.clone();
         env.entry("TERM".into()).or_insert_with(|| "xterm-256color".into());
         env.entry("COLORTERM".into()).or_insert_with(|| "truecolor".into());
+        // fondo claro u oscuro para quien lo mire (vim, less, algunos CLI): "texto;fondo" en índices ANSI
+        env.entry("COLORFGBG".into()).or_insert_with(|| if crate::theme::current() == crate::theme::Theme::Claro { "0;15" } else { "15;0" }.into());
         let opts = tty::Options {
             shell: launch.program.clone().map(|(p, a)| tty::Shell::new(p, a)),
             working_directory: launch.cwd.clone(),
@@ -190,6 +192,14 @@ impl Terminal {
         if resp.clicked() || resp.drag_started() {
             resp.request_focus();
         }
+        // ficheros arrastrados al terminal: sus rutas, entre comillas simples (como Terminal.app). Claude Code y otros
+        // agentes adjuntan así imágenes y documentos
+        let dropped: Vec<std::path::PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        if !dropped.is_empty() {
+            let line = dropped.iter().map(|p| shell_quote(&p.display().to_string())).collect::<Vec<_>>().join(" ");
+            self.paste(&format!("{line} "));
+            resp.request_focus();
+        }
         let focused = resp.has_focus() && keys_ok;
         if focused {
             // que egui no se quede Tab, flechas ni Esc para mover el foco entre widgets
@@ -287,11 +297,12 @@ impl Terminal {
                 std::mem::swap(&mut fg, &mut bg);
             }
             if cell.flags.contains(Flags::DIM) {
-                fg = fg.gamma_multiply(0.66);
+                fg = fg.lerp_to_gamma(bg, 0.35); // atenuado hacia el fondo real, sin transparencia
             }
             if sel.map(|s| s.contains(cell.point)).unwrap_or(false) {
                 bg = pal.sel;
             }
+            let fg = min_contrast(fg, bg);
             let c = if cell.flags.contains(Flags::HIDDEN) { ' ' } else { cell.c };
             let style = cell.flags & (Flags::BOLD | Flags::ITALIC | Flags::ALL_UNDERLINES | Flags::STRIKEOUT);
             match runs.last_mut() {
@@ -353,6 +364,15 @@ impl Terminal {
     fn keyboard(&mut self, ui: &egui::Ui) {
         let app_cursor = self.term.lock().mode().contains(TermMode::APP_CURSOR);
         let events = ui.input(|i| i.events.clone());
+        // Cmd+V (Ctrl+Shift+V fuera de macOS) sin texto en el portapapeles: si hay una imagen, se guarda en un PNG y se pega
+        // su ruta (Claude Code la adjunta como imagen)
+        let paste_key = events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::V, pressed: true, modifiers, .. } if if cfg!(target_os = "macos") { modifiers.mac_cmd } else { modifiers.ctrl && modifiers.shift }));
+        if paste_key && !events.iter().any(|e| matches!(e, egui::Event::Paste(s) if !s.is_empty())) {
+            if let Some(p) = crate::clip::save_image() {
+                self.paste(&format!("{} ", shell_quote(&p.display().to_string())));
+                return;
+            }
+        }
         let mut out: Vec<u8> = Vec::new();
         for ev in events {
             match ev {
@@ -650,4 +670,41 @@ mod tests {
         assert_eq!(indexed(232, &pal), Color32::from_rgb(8, 8, 8));
         assert_eq!(indexed(3, &pal), Color32::RED);
     }
+}
+
+/// Ruta para la shell: entre comillas simples si hace falta (espacios, acentos, paréntesis...).
+fn shell_quote(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+@:%,".contains(c)) {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// Contraste mínimo (como el de iTerm): los programas pintan con colores fijos pensados para fondo oscuro (los grises de
+/// Claude Code, por ejemplo) y en el tema claro no se leían. Si el texto no llega a 4,5:1 (WCAG AA) contra su fondo, se
+/// oscurece o aclara, manteniendo el tono, hasta llegar.
+fn min_contrast(fg: Color32, bg: Color32) -> Color32 {
+    fn lum(c: Color32) -> f32 {
+        let ch = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+    }
+    let ratio = |a: f32, b: f32| (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    const MIN: f32 = 4.5;
+    let lb = lum(bg);
+    if ratio(lum(fg), lb) >= MIN {
+        return fg;
+    }
+    let target = if lb > 0.18 { Color32::BLACK } else { Color32::WHITE };
+    let mut c = fg;
+    for i in 1..=20 {
+        c = fg.lerp_to_gamma(target, i as f32 / 20.0);
+        if ratio(lum(c), lb) >= MIN {
+            break;
+        }
+    }
+    c
 }

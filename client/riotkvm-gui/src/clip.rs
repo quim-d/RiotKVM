@@ -55,3 +55,24 @@ pub fn read_text() -> Result<String, String> {
 pub fn read_text() -> Result<String, String> {
     Err(crate::i18n::t("cb.windows_only").into())
 }
+
+/// Imagen del portapapeles guardada como PNG en un temporal (para pegarla en el terminal como ruta). `None` si no hay.
+#[cfg(target_os = "macos")]
+pub fn save_image() -> Option<std::path::PathBuf> {
+    let dir = std::env::temp_dir().join("riotkvm-paste");
+    std::fs::create_dir_all(&dir).ok()?;
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+    let path = dir.join(format!("imagen-{ts}.png"));
+    let p = path.to_str()?.replace('"', "");
+    // PNG directo (capturas) o, si solo hay TIFF (copiar desde Vista Previa/navegador), convertido por el sistema
+    let script = format!(
+        "try\nset d to (the clipboard as «class PNGf»)\non error\nreturn \"no\"\nend try\nset f to open for access POSIX file \"{p}\" with write permission\nset eof f to 0\nwrite d to f\nclose access f\nreturn \"ok\""
+    );
+    let out = std::process::Command::new("osascript").arg("-e").arg(script).output().ok()?;
+    (String::from_utf8_lossy(&out.stdout).trim() == "ok" && path.metadata().map(|m| m.len() > 0).unwrap_or(false)).then_some(path)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn save_image() -> Option<std::path::PathBuf> {
+    None
+}

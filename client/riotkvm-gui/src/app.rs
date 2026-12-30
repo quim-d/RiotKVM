@@ -718,7 +718,7 @@ impl eframe::App for App {
         self.drain_events();
         self.poll_video_source();
         self.upload_video(&ctx);
-        self.tools.tick(&ctx);
+        self.tools.tick(&ctx, self.drawer == Some(Drawer::Terminal));
         self.upd.tick(&ctx);
         // RIOTKVM_GUI_SETTINGS / RIOTKVM_GUI_TOOLS (pruebas) o un .bin arrastrado: abren su panel
         if std::mem::take(&mut self.tools.open) {

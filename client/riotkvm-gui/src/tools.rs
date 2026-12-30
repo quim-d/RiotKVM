@@ -282,7 +282,8 @@ impl Tools {
 
     /// Trabajo de fondo de cada cuadro (aunque el cajón esté cerrado): resultados, arrastrar un .bin, apertura por
     /// variable de entorno (pruebas/capturas: `RIOTKVM_GUI_TOOLS=fw|sd`).
-    pub fn tick(&mut self, ctx: &egui::Context) {
+    /// `term_open`: con el terminal abierto, lo que se arrastra es para él (sus rutas), no un firmware.
+    pub fn tick(&mut self, ctx: &egui::Context, term_open: bool) {
         if !self.env_checked {
             self.env_checked = true;
             match riotkvm_core::config::env("GUI_TOOLS").as_deref() {
@@ -303,8 +304,9 @@ impl Tools {
             }
         }
         self.drain(ctx);
-        // arrastrar un .bin a la ventana lo elige como fichero propio
-        if let Some(p) = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| !p.as_os_str().is_empty())) {
+        // arrastrar un .bin a la ventana lo elige como fichero propio (solo .bin: una imagen o un documento no es un firmware)
+        let bin = |p: &std::path::Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin"));
+        if let Some(p) = (!term_open).then(|| ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| bin(p)))).flatten() {
             self.file = p.display().to_string();
             self.source = FwSource::File;
             self.tab = Tab::Firmware;
