@@ -14,6 +14,14 @@ unicode-normalization = "0.1"
 serialport = { version = "4", default-features = false }
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"
+# propiedad y cifrado del dongle (docs/PROPIEDAD.md): RustCrypto puro, sin features de más
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets"] }
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = { version = "0.10", default-features = false }
+aes = "0.8"
+ccm = { version = "0.5", default-features = false, features = ["alloc"] }
+getrandom = "0.3"
 
 [profile.release]
 lto = "thin"

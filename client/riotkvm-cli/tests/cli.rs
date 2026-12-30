@@ -226,7 +226,7 @@ fn ble_mock_status_info_ping_and_keys() {
     let o = invoke_full(&["-p", "ble-mock", "--json", "info"], "", None, vec![]);
     assert_eq!(o.code, 0, "{}", o.stderr);
     let v: Value = serde_json::from_str(o.stdout.trim()).unwrap();
-    assert!(v["reply"].as_str().unwrap().starts_with("proto=1 fw="));
+    assert!(v["reply"].as_str().unwrap().starts_with("proto=2 fw="));
 
     let o = invoke_full(&["-p", "ble-mock", "--json", "ping", "-n", "3"], "", None, vec![]);
     assert_eq!(o.code, 0, "{}", o.stderr);

@@ -134,6 +134,11 @@ impl Kvm {
         self.raw(&P::info())
     }
 
+    /// Propietarios del dongle (BLE proto 2, autenticado).
+    pub fn owners(&mut self) -> Result<Vec<crate::sec::Owner>> {
+        Ok(crate::sec::parse_owners(&self.raw("owners")?))
+    }
+
     /// Versión del firmware según `info` (CDC o BLE). `Ok(None)` si el firmware no la publica en semver
     /// (p. ej. `fw=etapa2` de firmwares anteriores al versionado, o el mock CDC).
     pub fn fw_version(&mut self) -> Result<Option<crate::FwVersion>> {

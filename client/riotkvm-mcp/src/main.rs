@@ -274,6 +274,9 @@ fn process(sess: &Rc<RefCell<Session>>, inflight: &Arc<Mutex<Inflight>>, line: L
 }
 
 fn main() {
+    // el MCP nunca quita el dongle a otro equipo propietario (docs/PROPIEDAD.md): devuelve [ocupado]
+    std::env::remove_var("RIOTKVM_BLE_TAKE");
+    std::env::remove_var("DKVM_BLE_TAKE");
     if std::env::args().any(|a| a == "--version" || a == "-V") {
         println!("riotkvm-mcp {}", env!("CARGO_PKG_VERSION"));
         return;

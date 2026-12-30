@@ -26,7 +26,7 @@ pub use io::{IoConfig, IoTransport, Link};
 pub use echo::EchoTransport;
 pub use mock::{MockHandle, MockTransport};
 pub use serial::{find_dongle_in, list_ports, PortInfo, SerialTransport, PID, VID};
-pub use events::{LinkState, TEvent};
+pub use events::{LinkState, SecInfo, TEvent};
 pub use trace::Trace;
 
 /// Hasta dónde se sabe que ha llegado lo enviado.
@@ -85,6 +85,10 @@ pub trait Transport: Send {
     }
     /// Estado actual del enlace (`None` si el transporte no distingue estados: serie/mock).
     fn link_state(&self) -> Option<LinkState> {
+        None
+    }
+    /// Seguridad del enlace BLE (cifrado o en claro). `None` = no aplica (serie, mock) o aún sin enlace.
+    fn security(&self) -> Option<SecInfo> {
         None
     }
     /// RTT de un ping con secuencia (BLE) o, por defecto, de un `status`.

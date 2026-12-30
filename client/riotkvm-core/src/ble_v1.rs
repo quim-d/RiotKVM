@@ -9,6 +9,10 @@ use crate::protocol::parse_int0;
 use crate::transport::ble::{Action, Codec, Decoded, Encoded};
 
 pub const PROTO_VERSION: u8 = 1;
+/// Protocolo con propietarios y cifrado (firmware 1.5.0, docs/PROPIEDAD.md). El cliente acepta 1 (en claro, con aviso) y 2.
+pub const PROTO_SEC: u8 = 2;
+/// Secuencia del PING que marca el final de la lista de OWNER (el dongle no manda un fin de lista).
+pub const OWNERS_END_SEQ: u16 = 0xFFFF;
 
 // CMD
 pub const KEY_DOWN: u8 = 0x01;
@@ -84,6 +88,10 @@ pub fn err_name(code: u8) -> &'static str {
         6 => "nohid",
         7 => "bootproto",
         8 => "rollover",
+        9 => "notowner",
+        10 => "notpairing",
+        11 => "full",
+        12 => "auth",
         _ => "desconocido",
     }
 }
@@ -132,12 +140,13 @@ pub fn info_text(b: &[u8]) -> String {
         return format!("info ilegible ({} bytes)", b.len());
     }
     let caps = u16::from_le_bytes([b[4], b[5]]);
-    let names = ["teclado", "raton-rel", "raton-abs", "msc/sd", "set-mode", "ping", "luz", "nombre", "confirma", "stats"];
+    let names = ["teclado", "raton-rel", "raton-abs", "msc/sd", "set-mode", "ping", "luz", "nombre", "confirma", "stats", "propietarios"];
     let c: Vec<&str> = names.iter().enumerate().filter(|(i, _)| caps & (1 << i) != 0).map(|(_, n)| *n).collect();
     let fw = crate::FwVersion::from_info(b).expect("len >= 6");
     let led = crate::Led::from_info_bytes(b).map(|l| format!(" led={l}")).unwrap_or_default();
     let name = crate::name::from_info_bytes(b).map(|n| format!(" name={n}")).unwrap_or_default();
-    format!("proto={} fw={} mode={} caps={}{led}{name}", b[0], fw, mode_letter(b[3]), c.join(","))
+    let sec = crate::sec::info_sec(b).map(|(id, f)| format!(" id={} owners={} pairing={}", crate::sec::hex(&id), (f & crate::sec::F_HAS_OWNERS != 0) as u8, (f & crate::sec::F_PAIRING != 0) as u8)).unwrap_or_default();
+    format!("proto={} fw={} mode={} caps={}{led}{name}{sec}", b[0], fw, mode_letter(b[3]), c.join(","))
 }
 
 fn num(it: &mut std::str::SplitWhitespace, name: &str) -> Result<i64> {
@@ -149,6 +158,9 @@ fn num(it: &mut std::str::SplitWhitespace, name: &str) -> Result<i64> {
 pub struct BleV1 {
     /// Páginas de EVT STATS recibidas hasta ahora.
     stats: [Option<[u32; 4]>; 3],
+    /// Lista de propietarios en curso (tras `owners`, hasta el PONG de fin).
+    owners: Option<Vec<crate::sec::Owner>>,
+    owner_chunks: crate::sec::Chunks,
 }
 
 impl BleV1 {
@@ -288,6 +300,23 @@ impl Codec for BleV1 {
                 let reset = rest.trim() == "reset";
                 Ok(Encoded { action: Action::Frames(vec![record(GET_STATS, if reset { &[1] } else { &[] })]), reply: true })
             }
+            "owners" => {
+                // OWNERS y un PING de fin: el dongle contesta en orden, así que el PONG cierra la lista
+                self.owners = Some(Vec::new());
+                self.owner_chunks.clear();
+                let f = [record(crate::sec::OWNERS, &[]), record(PING, &OWNERS_END_SEQ.to_le_bytes())].concat();
+                Ok(Encoded { action: Action::Frames(vec![f]), reply: true })
+            }
+            "forget" => {
+                let slot = match rest.trim() {
+                    "me" | "yo" => 0xFF,
+                    s => match s.parse::<u8>() {
+                        Ok(n) if (n as usize) < crate::sec::MAX_OWNERS => n,
+                        _ => return Err(Error::Usage(format!("forget: hueco 0..3 o «me», no {s:?}"))),
+                    },
+                };
+                one(crate::sec::FORGET, &[slot])
+            }
             "bootloader" => Err(Error::Usage(format!("'{cmd}' solo existe por CDC (serie): usa -p COMx"))),
             other => Err(Error::Usage(format!("orden desconocida para BLE: {other:?}"))),
         }
@@ -303,7 +332,24 @@ impl Codec for BleV1 {
                     out.push(Decoded::Reply(t.clone())); // por si alguien esperaba GET_STATE
                     out.push(Decoded::Status(t));
                 }
+                (PONG, 6) if self.owners.is_some() && u16::from_le_bytes([p[0], p[1]]) == OWNERS_END_SEQ => {
+                    let list = self.owners.take().unwrap_or_default();
+                    out.push(Decoded::Reply(list.iter().map(|o| o.line()).collect::<Vec<_>>().join("\n")));
+                }
                 (PONG, 6) => out.push(Decoded::Pong { seq: u16::from_le_bytes([p[0], p[1]]) as u32 }),
+                (crate::sec::OWNER, _) => {
+                    // siempre en trozos `[parte][1..16 B]` (el firmware los ajusta a la MTU); acaba al tener 10 + nlen
+                    if self.owner_chunks.push(p) {
+                        let d = self.owner_chunks.data();
+                        if d.len() >= 10 && d.len() >= 10 + d[9] as usize {
+                            let o = crate::sec::Owner::parse(&d[..10 + d[9] as usize]);
+                            self.owner_chunks.clear();
+                            if let (Some(o), Some(l)) = (o, self.owners.as_mut()) {
+                                l.push(o);
+                            }
+                        }
+                    }
+                }
                 (SYNCED, 3) => out.push(Decoded::Synced {
                     seq: u16::from_le_bytes([p[0], p[1]]) as u32,
                     err: (p[2] != 0).then(|| format!("el PC no ha recogido lo enviado: err {}{}", err_name(p[2]), err_hint(p[2]))),
@@ -362,10 +408,14 @@ impl Codec for BleV1 {
         crate::name::from_info_bytes(bytes)
     }
 
+    fn info_sec(&self, bytes: &[u8]) -> Option<(crate::sec::Id, u8)> {
+        crate::sec::info_sec(bytes)
+    }
+
     fn check_info(&self, bytes: &[u8]) -> Result<()> {
         match bytes.first() {
-            Some(&PROTO_VERSION) => Ok(()),
-            Some(v) => Err(Error::Transport(format!("el dongle habla el protocolo BLE v{v}; este cliente solo entiende v{PROTO_VERSION}: actualiza el cliente o el firmware"))),
+            Some(&PROTO_VERSION) | Some(&PROTO_SEC) => Ok(()),
+            Some(v) => Err(Error::Transport(format!("el dongle habla el protocolo BLE v{v}; este cliente solo entiende v{PROTO_VERSION} y v{PROTO_SEC}: actualiza el cliente o el firmware"))),
             None => Err(Error::Transport("INFO vacío".into())),
         }
     }
@@ -375,7 +425,8 @@ impl Codec for BleV1 {
 /// HID y responde con STATE/PONG/ERR como describe PROTOCOL.md.
 pub mod sim {
     use super::*;
-    use std::collections::BTreeSet;
+    use crate::sec::{self, Id, Key};
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::{Arc, Mutex};
 
     #[derive(Debug, Default, Clone)]
@@ -401,6 +452,53 @@ pub mod sim {
         /// Las próximas N órdenes de teclado se pierden con ERR BUSY.
         pub busy: u32,
         pub t0: Option<std::time::Instant>,
+        /// Propietarios y cifrado (firmware 1.5.0, BLE proto 2). `None` = firmware anterior (en claro).
+        pub sec: Option<SecSim>,
+    }
+
+    /// Lado del dongle de docs/PROPIEDAD.md.
+    #[derive(Debug, Clone, Default)]
+    pub struct SecSim {
+        pub dongle_id: Id,
+        /// `(client_id, K, nombre)`, hasta 4.
+        pub owners: Vec<(Id, Key, String)>,
+        /// Emparejamiento abierto con BOOT (sin propietarios lo está siempre).
+        pub boot_pairing: bool,
+        pub conns: BTreeMap<u32, SimConn>,
+        next_conn: u32,
+        /// Conexión de las escrituras de `handle`.
+        pub cur: u32,
+        /// La única conexión autenticada.
+        pub authed: Option<u32>,
+        /// Conexiones que el dongle ha cortado (y por qué): bloque que no descifra, desplazada, liberado...
+        pub cut: Vec<(u32, String)>,
+        /// Órdenes descartadas por llegar sin autenticar.
+        pub refused: u32,
+        /// Conexión del enlace simulado (MockDongle): se cierra al abrir la siguiente.
+        link_conn: Option<u32>,
+    }
+
+    impl SecSim {
+        pub fn pairing(&self) -> bool {
+            self.boot_pairing || self.owners.is_empty()
+        }
+        /// `flags` del anuncio / `sec_flags` de INFO.
+        pub fn flags(&self) -> u8 {
+            (self.pairing() as u8 * sec::F_PAIRING) | (self.authed.is_some() as u8 * sec::F_IN_USE) | (!self.owners.is_empty() as u8 * sec::F_HAS_OWNERS)
+        }
+    }
+
+    /// Una conexión BLE con el dongle simulado.
+    #[derive(Debug, Clone, Default)]
+    pub struct SimConn {
+        hello: sec::Chunks,
+        pair: sec::Chunks,
+        client_id: Option<Id>,
+        nonce_c: [u8; 16],
+        nonce_d: Option<[u8; 16]>,
+        pub authed: bool,
+        tx: Option<sec::Cipher>,
+        rx: Option<sec::Cipher>,
     }
 
     #[derive(Clone)]
@@ -411,8 +509,104 @@ pub mod sim {
         pub fn new() -> Sim {
             Sim(Arc::new(Mutex::new(SimState { mode: 2, flags: 0b0011_0101, t0: Some(std::time::Instant::now()), led: Some([0, 0, 255, 70, 35]), name: Some(crate::name::DEFAULT.into()), sync: true, stats: true, ..Default::default() })))
         }
+        /// Firmware 1.5.0 (BLE proto 2): propietarios y cifrado, sin propietarios (emparejamiento automático).
+        pub fn secure() -> Sim {
+            let sim = Sim::new();
+            sim.0.lock().unwrap().sec = Some(SecSim { dongle_id: sec::dongle_id_from_mac(&sec::random()), ..Default::default() });
+            sim
+        }
         pub fn state(&self) -> SimState {
             self.0.lock().unwrap().clone()
+        }
+        /// Empareja a mano un propietario (como si ya hubiera hecho PAIR).
+        pub fn add_owner(&self, client_id: Id, key: Key, name: &str) {
+            let mut s = self.0.lock().unwrap();
+            let sc = s.sec.as_mut().expect("simulador sin propietarios (Sim::secure)");
+            sc.owners.retain(|o| o.0 != client_id);
+            sc.owners.push((client_id, key, name.into()));
+        }
+        /// Como mantener BOOT 2,5 s.
+        pub fn open_pairing(&self) {
+            self.0.lock().unwrap().sec.as_mut().expect("Sim::secure").boot_pairing = true;
+        }
+        pub fn dongle_id(&self) -> Option<Id> {
+            self.0.lock().unwrap().sec.as_ref().map(|s| s.dongle_id)
+        }
+        /// Lo que anunciaría (manufacturer data). `None` = firmware antiguo.
+        pub fn adv(&self) -> Option<sec::Adv> {
+            self.0.lock().unwrap().sec.as_ref().map(|s| sec::Adv { dongle_id: s.dongle_id, flags: s.flags() })
+        }
+        /// Nueva conexión BLE (sigue habiendo las demás: hasta 3 en el firmware). Sus escrituras van por `handle_on`.
+        pub fn connect(&self) -> u32 {
+            let mut s = self.0.lock().unwrap();
+            let Some(sc) = s.sec.as_mut() else { return 0 };
+            sc.next_conn += 1;
+            let id = sc.next_conn;
+            sc.conns.insert(id, SimConn::default());
+            sc.cur = id;
+            id
+        }
+        /// Un único enlace (MockDongle): se cierran las conexiones anteriores y se abre otra.
+        pub fn relink(&self) -> u32 {
+            let old = self.0.lock().unwrap().sec.as_ref().and_then(|s| s.link_conn);
+            if let Some(c) = old {
+                self.disconnect(c);
+            }
+            let c = self.connect();
+            if let Some(sc) = self.0.lock().unwrap().sec.as_mut() {
+                sc.link_conn = Some(c);
+            }
+            c
+        }
+        /// Se cierra una conexión (el dongle suelta todo si era la autenticada).
+        pub fn disconnect(&self, conn: u32) {
+            let mut s = self.0.lock().unwrap();
+            let Some(sc) = s.sec.as_mut() else { return };
+            sc.conns.remove(&conn);
+            if sc.authed == Some(conn) {
+                sc.authed = None;
+                s.keys.clear();
+                s.buttons_rel = 0;
+                s.buttons_abs = 0;
+            }
+        }
+        /// Motivo por el que el dongle ha cortado la conexión `conn`, si lo ha hecho (y lo olvida).
+        pub fn take_cut(&self, conn: u32) -> Option<String> {
+            let mut s = self.0.lock().unwrap();
+            let sc = s.sec.as_mut()?;
+            let i = sc.cut.iter().position(|c| c.0 == conn)?;
+            Some(sc.cut.remove(i).1)
+        }
+        /// Hace de cliente (otro equipo) en la conexión `conn` hasta autenticarse, emparejando antes si `pair`.
+        pub fn authenticate(&self, conn: u32, cid: Id, key: Option<Key>, pair: Option<&str>) -> crate::Result<sec::Authed> {
+            let did = self.dongle_id().expect("Sim::secure");
+            let (mut h, mut out) = sec::Handshake::start(did, cid, key, pair)?;
+            for _ in 0..10 {
+                let mut next = Vec::new();
+                for w in out.drain(..) {
+                    let mut evts = self.handle_on(conn, &w).into_iter();
+                    while let Some(evt) = evts.next() {
+                        match h.on_evt(&evt)? {
+                            sec::Step::Send(r) => next.extend(r),
+                            sec::Step::Wait => {}
+                            sec::Step::Done(mut a) => {
+                                // tras AUTHED el dongle manda STATE ya cifrado
+                                for e in evts {
+                                    let st = BleV1::new().decode(&a.rx.open(&e).expect("STATE cifrado"));
+                                    assert!(matches!(st.as_slice(), [Decoded::Reply(_), Decoded::Status(_)]), "{st:?}");
+                                }
+                                return Ok(*a);
+                            }
+                        }
+                    }
+                }
+                out = next;
+            }
+            Err(crate::Error::Transport("el apretón de manos no terminó".into()))
+        }
+        /// Conexión de `handle`.
+        pub fn current(&self) -> u32 {
+            self.0.lock().unwrap().sec.as_ref().map(|s| s.cur).unwrap_or(0)
         }
         pub fn set_flags(&self, flags: u8) {
             self.0.lock().unwrap().flags = flags;
@@ -436,17 +630,206 @@ pub mod sim {
                     if s.sync && s.stats {
                         b[5] |= 2; // GET_STATS
                     }
+                    if let Some(sc) = &s.sec {
+                        b[0] = PROTO_SEC;
+                        b[2] = 5; // 1.5.0
+                        b[5] |= (sec::CAP_SEC >> 8) as u8;
+                        b.extend_from_slice(&sc.dongle_id);
+                        b.push(sc.flags());
+                    }
                 }
             }
             b
         }
+        /// STATE (en claro: solo para el firmware antiguo; el de 1.5.0 lo manda cifrado tras AUTHED).
         pub fn state_evt(&self) -> Vec<u8> {
             let s = self.0.lock().unwrap();
             record(STATE, &[s.flags, s.leds, s.mode])
         }
-        /// Procesa una escritura CMD y devuelve las notificaciones EVT a enviar.
+        /// Procesa una escritura CMD de la conexión actual y devuelve las notificaciones EVT a enviar.
         pub fn handle(&self, write: &[u8]) -> Vec<Vec<u8>> {
+            let conn = self.current();
+            self.handle_on(conn, write)
+        }
+
+        /// Procesa una escritura CMD de la conexión `conn`.
+        pub fn handle_on(&self, conn: u32, write: &[u8]) -> Vec<Vec<u8>> {
             let mut s = self.0.lock().unwrap();
+            if s.sec.is_none() {
+                let e = exec(&mut s, write);
+                return if e.is_empty() { vec![] } else { vec![e] };
+            }
+            let Some(c) = s.sec.as_ref().unwrap().conns.get(&conn) else { return vec![] }; // conexión cortada
+            if !c.authed {
+                return handshake(&mut s, conn, write);
+            }
+            let sc = s.sec.as_mut().unwrap();
+            let c = sc.conns.get_mut(&conn).unwrap();
+            let Some(plain) = c.rx.as_mut().unwrap().open(write) else {
+                // un bloque que no descifra corta la conexión
+                sc.conns.remove(&conn);
+                sc.authed = None;
+                sc.cut.push((conn, "bloque cifrado inválido".into()));
+                return vec![];
+            };
+            let (recs, truncated) = split_records(&plain);
+            let mut evts = Vec::new();
+            let mut cut = None;
+            for (op, p) in recs {
+                match op {
+                    sec::OWNERS if p.is_empty() => {
+                        let sc = s.sec.as_ref().unwrap();
+                        for (i, (cid, _, name)) in sc.owners.iter().enumerate() {
+                            let mut b = vec![i as u8];
+                            b.extend_from_slice(cid);
+                            b.push(name.len() as u8);
+                            b.extend_from_slice(name.as_bytes());
+                            evts.extend(sec::chunked(sec::OWNER, &b).concat());
+                        }
+                    }
+                    sec::FORGET if p.len() == 1 => {
+                        let sc = s.sec.as_mut().unwrap();
+                        let me = sc.conns.get(&conn).and_then(|c| c.client_id);
+                        let slot = if p[0] == 0xFF { sc.owners.iter().position(|o| Some(o.0) == me) } else { Some(p[0] as usize) };
+                        match slot.filter(|&i| i < sc.owners.len()) {
+                            Some(i) => {
+                                let gone = sc.owners.remove(i).0;
+                                if Some(gone) == me {
+                                    cut = Some("liberado: ya no es propietario".to_string());
+                                }
+                            }
+                            None => evts.extend(record(ERR, &[op, 2])),
+                        }
+                    }
+                    sec::OWNERS | sec::FORGET => evts.extend(record(ERR, &[op, 4])),
+                    _ => evts.extend(exec(&mut s, &record(op, p))),
+                }
+            }
+            if truncated {
+                evts.extend(record(ERR, &[0, 4]));
+            }
+            let sc = s.sec.as_mut().unwrap();
+            let out = if evts.is_empty() { vec![] } else { vec![sc.conns.get_mut(&conn).unwrap().tx.as_mut().unwrap().seal(&evts)] };
+            if let Some(why) = cut {
+                sc.conns.remove(&conn);
+                sc.authed = None;
+                sc.cut.push((conn, why));
+            }
+            out
+        }
+    }
+
+    /// Antes de autenticar: HELLO / AUTH / PAIR; cualquier otra orden se descarta con ERR AUTH y NEED_AUTH.
+    fn handshake(s: &mut SimState, conn: u32, write: &[u8]) -> Vec<Vec<u8>> {
+        let (recs, _) = split_records(write);
+        let mut plain: Vec<u8> = Vec::new();
+        let mut after: Vec<Vec<u8>> = Vec::new();
+        for (op, p) in recs {
+            let sc = s.sec.as_mut().unwrap();
+            let did = sc.dongle_id;
+            let pairing = sc.pairing();
+            let n_owners = sc.owners.len();
+            let c = sc.conns.get_mut(&conn).unwrap();
+            match op {
+                sec::HELLO => {
+                    if !c.hello.push(p) {
+                        plain.extend(record(ERR, &[op, 4]));
+                        continue;
+                    }
+                    if c.hello.data().len() < 24 {
+                        continue;
+                    }
+                    let d = c.hello.data().to_vec();
+                    c.hello.clear();
+                    let cid: Id = d[..8].try_into().unwrap();
+                    if !sc.owners.iter().any(|o| o.0 == cid) {
+                        plain.extend(record(ERR, &[op, sec::ERR_NOT_OWNER]));
+                        continue;
+                    }
+                    let c = sc.conns.get_mut(&conn).unwrap();
+                    c.client_id = Some(cid);
+                    c.nonce_c = d[8..24].try_into().unwrap();
+                    let nd: [u8; 16] = sec::random();
+                    c.nonce_d = Some(nd);
+                    plain.extend(sec::chunked(sec::CHALLENGE, &nd).concat());
+                }
+                sec::AUTH if p.len() == 16 => {
+                    let (Some(cid), Some(nd)) = (c.client_id, c.nonce_d) else {
+                        plain.extend(record(ERR, &[op, sec::ERR_AUTH]));
+                        plain.extend(record(sec::NEED_AUTH, &[]));
+                        continue;
+                    };
+                    let nc = c.nonce_c;
+                    let k = sc.owners.iter().find(|o| o.0 == cid).map(|o| o.1).unwrap();
+                    // el reto es de un solo uso: tras un AUTH (bueno o malo) hace falta otro HELLO
+                    sc.conns.get_mut(&conn).unwrap().nonce_d = None;
+                    if !sec::ct_eq(&sec::mac_c(&k, &did, &cid, &nc, &nd), p) {
+                        plain.extend(record(ERR, &[op, sec::ERR_AUTH]));
+                        plain.extend(record(sec::NEED_AUTH, &[]));
+                        continue;
+                    }
+                    // solo una autenticada: la nueva desplaza a la anterior
+                    let displaced = sc.authed.filter(|&o| o != conn);
+                    if let Some(old) = displaced {
+                        sc.conns.remove(&old);
+                        sc.cut.push((old, "desplazado por otro propietario".into()));
+                    }
+                    sc.authed = Some(conn);
+                    let (k_cd, k_dc) = sec::session_keys(&k, &nc, &nd);
+                    let c = sc.conns.get_mut(&conn).unwrap();
+                    c.authed = true;
+                    c.rx = Some(sec::Cipher::new(&k_cd, sec::Dir::Cd));
+                    let mut tx = sec::Cipher::new(&k_dc, sec::Dir::Dc);
+                    let mut a = sec::mac_d(&k, &did, &cid, &nc, &nd).to_vec();
+                    a.push(displaced.is_some() as u8);
+                    plain.extend(record(sec::AUTHED, &a));
+                    // como al suscribirse: el estado, ya cifrado
+                    after.push(tx.seal(&record(STATE, &[s.flags, s.leds, s.mode])));
+                    s.sec.as_mut().unwrap().conns.get_mut(&conn).unwrap().tx = Some(tx);
+                    break; // lo que venga detrás ya va cifrado
+                }
+                sec::PAIR => {
+                    if !c.pair.push(p) {
+                        plain.extend(record(ERR, &[op, 4]));
+                        continue;
+                    }
+                    let d = c.pair.data().to_vec();
+                    if d.len() < 41 || d.len() < 41 + d[40] as usize {
+                        continue;
+                    }
+                    c.pair.clear();
+                    let cid: Id = d[..8].try_into().unwrap();
+                    let already = sc.owners.iter().any(|o| o.0 == cid);
+                    if !pairing {
+                        plain.extend(record(ERR, &[op, sec::ERR_NOT_PAIRING]));
+                    } else if n_owners >= sec::MAX_OWNERS && !already {
+                        plain.extend(record(ERR, &[op, sec::ERR_FULL]));
+                    } else {
+                        let pub_c: [u8; 32] = d[8..40].try_into().unwrap();
+                        let name = String::from_utf8_lossy(&d[41..41 + d[40] as usize]).into_owned();
+                        let private: [u8; 32] = sec::random();
+                        let k = sec::owner_key(&sec::x25519(&private, &pub_c), &did, &cid);
+                        sc.owners.retain(|o| o.0 != cid);
+                        sc.owners.push((cid, k, name));
+                        sc.boot_pairing = false;
+                        plain.extend(sec::chunked(sec::PAIR_OK, &sec::public_key(&private)).concat());
+                    }
+                }
+                _ => {
+                    sc.refused += 1;
+                    plain.extend(record(ERR, &[op, sec::ERR_AUTH]));
+                    plain.extend(record(sec::NEED_AUTH, &[]));
+                }
+            }
+        }
+        let mut out = if plain.is_empty() { vec![] } else { vec![plain] };
+        out.extend(after);
+        out
+    }
+
+    /// Ejecuta registros v1 (en claro) y devuelve los EVT concatenados.
+    fn exec(s: &mut SimState, write: &[u8]) -> Vec<u8> {
+        {
             let (recs, truncated) = split_records(write);
             let mut evts: Vec<u8> = Vec::new();
             let hid_ok = s.flags & 0x10 != 0;
@@ -556,11 +939,7 @@ pub mod sim {
             if truncated {
                 evts.extend(record(ERR, &[0, 4]));
             }
-            if evts.is_empty() {
-                vec![]
-            } else {
-                vec![evts]
-            }
+            evts
         }
     }
 
@@ -780,13 +1159,13 @@ mod tests {
         use crate::transport::ble::{mockble::MockDongle, BleOptions, BleTransport};
         use crate::transport::{LinkState, Transport};
         let d = MockDongle::new();
-        d.set_info(&[2, 0, 1, 2, 0, 0, 0, 0]);
+        d.set_info(&[3, 0, 1, 2, 0, 0, 0, 0]);
         let t = BleTransport::spawn(d.connector(), Box::new(BleV1::new()), BleOptions::default());
         // espera por condición (hasta 20 s), no un sleep fijo
         let t0 = std::time::Instant::now();
         loop {
             match t.link_state() {
-                Some(LinkState::Reconnecting { reason, .. }) if reason.contains("v2") => break,
+                Some(LinkState::Reconnecting { reason, .. }) if reason.contains("v3") => break,
                 other => assert!(t0.elapsed() < std::time::Duration::from_secs(20), "debía rechazar el dongle: {other:?}"),
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -798,5 +1177,105 @@ mod tests {
         let r = t.send("info", true).unwrap().unwrap();
         assert!(r.starts_with("proto=1 fw=0.1.0 mode=C caps=teclado,raton-rel,raton-abs"), "{r}");
         assert_eq!(crate::FwVersion::from_info_reply(&r), Some(crate::FwVersion::new(0, 1, 0)));
+    }
+
+    // ---------- propietarios y cifrado (BLE proto 2) en el simulador ----------
+
+    use crate::sec;
+
+    fn drive(sim: &sim::Sim, conn: u32, cid: sec::Id, key: Option<sec::Key>, pair: Option<&str>) -> crate::Result<sec::Authed> {
+        sim.authenticate(conn, cid, key, pair)
+    }
+
+    /// Cliente autenticado: cifra órdenes y descifra lo que contesta el dongle.
+    fn send_enc(sim: &sim::Sim, conn: u32, a: &mut sec::Authed, plain: &[u8]) -> Vec<Decoded> {
+        let mut c = BleV1::new();
+        sim.handle_on(conn, &a.tx.seal(plain)).iter().flat_map(|e| c.decode(&a.rx.open(e).expect("EVT cifrado válido"))).collect()
+    }
+
+    #[test]
+    fn sim_empareja_autentica_y_cifra() {
+        let sim = sim::Sim::secure();
+        assert!(sim.adv().unwrap().pairing(), "sin propietarios: emparejamiento automático");
+        assert!(info_text(&sim.info_bytes()).starts_with("proto=2 fw=1.5.0"), "{}", info_text(&sim.info_bytes()));
+        assert!(info_text(&sim.info_bytes()).ends_with("owners=0 pairing=1"), "{}", info_text(&sim.info_bytes()));
+        let (cid, conn) = ([1u8; 8], sim.connect());
+        let mut a = drive(&sim, conn, cid, None, Some("portátil")).unwrap();
+        let k = a.paired.expect("clave nueva");
+        assert_eq!(sim.state().sec.unwrap().owners, vec![(cid, k, "portátil".to_string())], "el dongle guarda la misma K");
+        assert!(!sim.adv().unwrap().pairing() && sim.adv().unwrap().in_use() && sim.adv().unwrap().has_owners());
+        // órdenes cifradas: llegan al HID
+        assert!(send_enc(&sim, conn, &mut a, &[record(KEY_DOWN, &[4]), record(PING, &[5, 0])].concat()).contains(&Decoded::Pong { seq: 5 }));
+        assert!(sim.state().keys.contains(&4));
+        // propietarios
+        let mut c = BleV1::new();
+        let Action::Frames(f) = c.encode("owners").unwrap().action else { panic!() };
+        let evts: Vec<Vec<u8>> = sim.handle_on(conn, &a.tx.seal(&f[0])).iter().map(|e| a.rx.open(e).unwrap()).collect();
+        let d: Vec<Decoded> = evts.iter().flat_map(|e| c.decode(e)).collect();
+        assert_eq!(d, vec![Decoded::Reply(format!("slot=0 id={} name=portátil", sec::hex(&cid)))]);
+    }
+
+    #[test]
+    fn sim_rechaza_no_propietarios_y_descarta_lo_no_autenticado() {
+        let sim = sim::Sim::secure();
+        sim.add_owner([1; 8], [7; 32], "A");
+        // un no propietario: NOT_OWNER
+        let e = drive(&sim, sim.connect(), [2; 8], Some([9; 32]), None).err().unwrap();
+        assert!(e.message().starts_with("[no-propietario]"), "{e}");
+        // PAIR fuera de emparejamiento: NOT_PAIRING
+        let e = drive(&sim, sim.connect(), [2; 8], None, Some("B")).err().unwrap();
+        assert!(e.message().starts_with("[no-emparejando]"), "{e}");
+        // la clave equivocada: AUTH
+        let e = drive(&sim, sim.connect(), [1; 8], Some([8; 32]), None).err().unwrap();
+        assert!(e.message().starts_with("[autenticación]"), "{e}");
+        // órdenes sin autenticar: ERR AUTH + NEED_AUTH y no llegan al HID
+        let conn = sim.connect();
+        let r = sim.handle_on(conn, &[record(KEY_DOWN, &[4]), record(MOUSE_REL, &[5, 5])].concat());
+        assert_eq!(r, vec![[record(ERR, &[KEY_DOWN, sec::ERR_AUTH]), record(sec::NEED_AUTH, &[]), record(ERR, &[MOUSE_REL, sec::ERR_AUTH]), record(sec::NEED_AUTH, &[])].concat()]);
+        assert!(sim.state().keys.is_empty() && sim.state().rel_total == (0, 0));
+        assert_eq!(sim.state().sec.unwrap().refused, 2);
+        assert!(BleV1::new().decode(&r[0]).iter().any(|d| matches!(d, Decoded::Err(m) if m.contains("auth"))));
+    }
+
+    #[test]
+    fn sim_desplaza_corta_bloques_malos_libera_y_se_llena() {
+        let sim = sim::Sim::secure();
+        let c1 = sim.connect();
+        let mut a1 = drive(&sim, c1, [1; 8], None, Some("A")).unwrap();
+        // otro equipo con BOOT 2,5 s
+        sim.open_pairing();
+        let c2 = sim.connect();
+        let a2 = drive(&sim, c2, [2; 8], None, Some("B")).unwrap();
+        assert!(a2.displaced, "B desplaza a A (solo una autenticada)");
+        assert_eq!(sim.take_cut(c1).as_deref(), Some("desplazado por otro propietario"));
+        assert!(sim.handle_on(c1, &a1.tx.seal(&record(KEY_DOWN, &[4]))).is_empty() && sim.state().keys.is_empty());
+        // un bloque que no descifra corta la conexión
+        let mut a2 = a2;
+        let mut bad = a2.tx.seal(&record(KEY_DOWN, &[5]));
+        bad[0] ^= 0x55;
+        assert!(sim.handle_on(c2, &bad).is_empty());
+        assert_eq!(sim.take_cut(c2).as_deref(), Some("bloque cifrado inválido"));
+        assert!(!sim.state().keys.contains(&5) && !sim.adv().unwrap().in_use());
+        // A vuelve (reconecta y se autentica de nuevo) y quita a B; luego «Liberar este dongle»
+        let c3 = sim.connect();
+        let mut a3 = drive(&sim, c3, [1; 8], a1.paired, None).unwrap();
+        assert!(!a3.displaced);
+        send_enc(&sim, c3, &mut a3, &record(sec::FORGET, &[0xFF]));
+        assert!(sim.take_cut(c3).unwrap().starts_with("liberado"));
+        assert_eq!(sim.state().sec.unwrap().owners.len(), 1, "queda B");
+        // llenar: 4 propietarios; un 5.º -> FULL
+        for i in 3..6u8 {
+            sim.open_pairing();
+            drive(&sim, sim.connect(), [i; 8], None, Some("x")).unwrap();
+        }
+        sim.open_pairing();
+        let e = drive(&sim, sim.connect(), [9; 8], None, Some("y")).err().unwrap();
+        assert!(e.message().starts_with("[lleno]"), "{e}");
+        // quitar a otro por su hueco
+        let c = sim.connect();
+        let mut a = drive(&sim, c, [5; 8], None, Some("x")).unwrap(); // re-emparejar sustituye su clave
+        send_enc(&sim, c, &mut a, &record(sec::FORGET, &[0]));
+        assert_eq!(sim.state().sec.unwrap().owners.len(), 3);
+        let _ = &mut a1;
     }
 }

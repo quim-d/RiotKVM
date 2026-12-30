@@ -19,6 +19,7 @@ use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod owners;
 mod tools;
 
 pub type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
@@ -90,6 +91,9 @@ pub struct Cli {
     /// Abre el dongle directamente, sin pasar por la ventana de RiotKVM ni por el servicio que mantiene el enlace (RIOTKVM_DIRECT=1).
     #[arg(long, global = true)]
     direct: bool,
+    /// Si otro equipo propietario está usando el dongle, se lo quita (BLE; implica --direct).
+    #[arg(long, global = true)]
+    take: bool,
     /// Guarda en FILE los timestamps de cada orden (CSV: cola, escritura, respuesta, en µs) y
     /// un resumen en stderr. OJO: el fichero contiene las teclas enviadas (también contraseñas).
     #[arg(long, global = true, value_name = "FILE")]
@@ -108,6 +112,36 @@ enum Cmd {
         /// (con --ble) segundos de escaneo.
         #[arg(long, default_value_t = 3.0, value_parser = secs)]
         secs: f64,
+    },
+    /// Dongles que se ven por Bluetooth y su estado (tuyo, en uso por otro equipo, para emparejar, de otro, firmware antiguo).
+    Dongles {
+        /// Segundos de escaneo.
+        #[arg(long, default_value_t = 3.0, value_parser = secs)]
+        secs: f64,
+    },
+    /// Empareja este equipo con un dongle: uno nuevo (sin propietarios) o uno con BOOT mantenido 2,5 s.
+    /// Por cable (-p COMx) no hace falta BOOT.
+    Pair {
+        /// dongle_id (o su principio) si se ven varios en emparejamiento.
+        dongle: Option<String>,
+        /// Nombre de este equipo en el dongle (por defecto el del sistema, hasta 24 bytes).
+        #[arg(long)]
+        name: Option<String>,
+        /// Espera máxima (s) a que el dongle entre en emparejamiento.
+        #[arg(long, default_value_t = 60.0, value_parser = secs)]
+        timeout: f64,
+    },
+    /// Olvida un dongle emparejado (id, principio del id o nombre). También libera su hueco en el dongle si se alcanza.
+    Forget {
+        dongle: String,
+        /// Solo en este equipo (no intenta conectar con el dongle).
+        #[arg(long)]
+        local: bool,
+    },
+    /// Propietarios del dongle conectado. Con --quitar N quita el del hueco N (otro equipo).
+    Owners {
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(0..=3))]
+        quitar: Option<u8>,
     },
     /// Ping BLE con secuencia (RTT de enlace); en serie mide `status`.
     Ping {
@@ -307,11 +341,18 @@ impl App<'_> {
         }
         let choice = self.choice();
         let timeout = Duration::from_secs_f64(self.cli.ble_timeout);
-        let shared = if self.cli.direct { None } else { hub::open_shared(&choice, &who(), timeout)? };
+        let shared = if self.cli.direct || self.cli.take { None } else { hub::open_shared(&choice, &who(), timeout)? };
         let t: Box<dyn Transport> = match shared {
             Some(t) => Box::new(t),
-            None => riotkvm_core::transport::select::open(&choice, timeout)?,
+            None => riotkvm_core::transport::select::open_take(&choice, timeout, self.cli.take || riotkvm_core::transport::select::take_from_env())?,
         };
+        if let Some(s) = t.security() {
+            if !s.secure {
+                put(&self.env.stderr, &format!("riotkvm: aviso: {}", riotkvm_core::sec::MSG_INSECURE));
+            } else if s.displaced {
+                put(&self.env.stderr, "riotkvm: se ha quitado el dongle a otro equipo propietario");
+            }
+        }
         Ok(if self.cli.verbose { Box::new(EchoTransport { inner: t, echo: Box::new(echo) }) } else { t })
     }
 
@@ -786,6 +827,10 @@ fn dispatch(app: &mut App) -> Result<i32> {
                 Ok(0)
             }
         },
+        Cmd::Dongles { secs } => owners::dongles(app, *secs),
+        Cmd::Pair { dongle, name, timeout } => owners::pair(app, dongle.as_deref(), name.as_deref(), *timeout),
+        Cmd::Forget { dongle, local } => owners::forget(app, dongle, *local),
+        Cmd::Owners { quitar } => owners::owners(app, *quitar),
         Cmd::Fw { cmd } => tools::fw(app, cmd),
         Cmd::Sd { cmd } => tools::sd(app, cmd),
         Cmd::Completion { shell } => {

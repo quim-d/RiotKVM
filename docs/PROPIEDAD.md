@@ -149,3 +149,50 @@ para caber con MTU 23 (ATT 20 B).
 - **Criptografia**: IDF 6 trae mbedtls 4 (TF-PSA-Crypto), donde `mbedtls_ccm`, `mbedtls_hkdf`, `mbedtls_md` y
   `mbedtls_ecdh` ya no son API publica: todo va por PSA crypto (`psa_raw_key_agreement` X25519, `PSA_ALG_HKDF`,
   `PSA_ALG_HMAC`, `PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_CCM, 8)`).
+
+## Concreciones del cliente (implementación)
+
+- El `manufacturer data` llega en la *scan response*: el cliente toma `adv` de `manufacturer_data[0xFFFF]` y espera
+  a tenerlo antes de elegir; el nombre bueno es el de INFO (el del anuncio puede ir recortado). Si INFO dice
+  *in use* y no se pidió desplazar, el cliente no hace HELLO (`[ocupado]`), aunque el anuncio llegara sin scan response.
+- Lista de propietarios: tras `OWNERS` el cliente manda `PING seq=0xFFFF`; el `PONG` de esa secuencia cierra la lista.
+  Los `OWNER` se reensamblan solo en trozos.
+- MTU: btleplug no deja pedirlo (lo negocia el sistema). Con cifrado y MTU < 30 los `STATS` dan error claro en vez de
+  pedirse; los bloques se reparten a `MTU-3-8` bytes de registros.
+- Desplazar solo con petición explícita: `--take` (CLI, implica conexión directa), botón «Conectar» + confirmación
+  (GUI). El servicio de fondo y el MCP **nunca** desplazan: devuelven `[ocupado]`. Tras autenticar, la petición de
+  desplazar se consume (si luego otro equipo se lo lleva, no se recupera solo).
+- Errores con prefijo: `[no-propietario]`, `[ocupado]`, `[no-emparejando]`, `[lleno]`, `[autenticación]`,
+  `[cifrado]`; enlace en claro: aviso «conexión sin cifrar» (barra de estado de la GUI, stderr del CLI, `link` del MCP).
+- `riotkvm-cli`: `riotkvm dongles`, `riotkvm pair [--name]`, `riotkvm forget <id|nombre> [--local]`,
+  `riotkvm owners [--quitar N]`, flag global `--take`.
+
+## Vectores de prueba
+
+Comprobados en `client/riotkvm-core/src/sec.rs` (test `vectores_fijos`). Todo en hex.
+
+| Entrada | Valor |
+|---|---|
+| MAC BLE | `24:6f:28:01:02:03` |
+| `client_id` | `0102030405060708` |
+| privada del cliente (X25519) | `11` × 32 |
+| privada del dongle (X25519) | `22` × 32 |
+| `nonce_c` | `c0c1c2c3c4c5c6c7c8c9cacbcccdcecf` |
+| `nonce_d` | `d0d1d2d3d4d5d6d7d8d9dadbdcdddedf` |
+
+| Salida | Valor |
+|---|---|
+| `dongle_id` | `29f1875be5c44e65` |
+| pública del cliente | `7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13` |
+| pública del dongle | `0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20` |
+| X25519 compartido | `9e004098efc091d4ec2663b4e9f5cfd4d7064571690b4bea97ab146ab9f35056` |
+| `K` (clave de propietario) | `b3ddd45ff2e954098a30d1a86b7f6bb7e2c42d31ec49efedb3cddc551c422faa` |
+| `mac_c` (AUTH) | `63b26aa104d8addfb7bda29ebcb948c6` |
+| `mac_d` (AUTHED) | `c9d51ff367426d9f52a37df0b507e36b` |
+| `k_cd` | `f1bcd1891e51516000abd1ec11733e50` |
+| `k_dc` | `8508a1a748d029a3e1f216d0c6b82499` |
+| nonce CCM dongle→cliente, ctr 1 | `01010000000000000000000000` |
+| bloque cliente→dongle ctr 0 (`KEY_DOWN 4`, `KEY_UP 4` = `010104020104`) | `ffc76e7bcf33d0cd2d3fc1300071` |
+| bloque dongle→cliente ctr 0 (`STATE` = `8103350002`) | `6886df4c7601ea53a96e4d3a8e` |
+| bloque dongle→cliente ctr 1 (`PONG` = `8206070010270000`) | `bf503c7ae8ed161b5ae7bf45964d2f49` |
+| HELLO en trozos | `201100` ‖ `client_id` ‖ `nonce_c[0..8]` ‖ `200901` ‖ `nonce_c[8..16]` |

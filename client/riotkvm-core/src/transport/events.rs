@@ -34,4 +34,19 @@ pub enum TEvent {
     StatusLine(String),
     /// RTT de un ping BLE, en microsegundos.
     Rtt(u64),
+    /// Seguridad del enlace recién establecido (BLE).
+    Security(SecInfo),
+    /// Resultado de emparejar: `Ok(dongle_id)` o el motivo del fallo.
+    Paired(std::result::Result<String, String>),
+}
+
+/// Cómo ha quedado protegido el enlace BLE (docs/PROPIEDAD.md).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SecInfo {
+    /// `dongle_id` (hex) del dongle conectado; `None` = firmware antiguo.
+    pub dongle_id: Option<String>,
+    /// Autenticado y cifrado. `false` = firmware antiguo, en claro.
+    pub secure: bool,
+    /// Al autenticarse ha quitado el dongle a otro propietario.
+    pub displaced: bool,
 }

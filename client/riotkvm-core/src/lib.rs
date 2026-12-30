@@ -15,10 +15,12 @@ pub mod latency;
 pub mod layouts;
 pub mod led;
 pub mod name;
+pub mod dongles;
 pub mod protocol;
 pub mod rt;
 pub mod scancode;
 pub mod script;
+pub mod sec;
 pub mod session;
 pub mod transport;
 

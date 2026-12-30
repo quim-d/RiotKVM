@@ -133,6 +133,10 @@ fn kerr(e: KErr) -> String {
         KErr::Transport(_) => "enlace",
         KErr::Paused(_) => "persona",
     };
+    // los errores de propiedad ya traen su prefijo ([no-propietario], [ocupado]...)
+    if e.message().starts_with('[') {
+        return e.message().to_string();
+    }
     format!("[{kind}] {}", e.message())
 }
 
@@ -282,6 +286,11 @@ impl Session {
                     "ble" => "BLE".to_string(),
                     n if n.to_lowercase().contains("ble") => format!("BLE ({n})"),
                     n => format!("serie ({n})"),
+                };
+                let link = match t.security() {
+                    Some(s) if !s.secure => format!("{link}, {}", riotkvm_core::sec::MSG_INSECURE),
+                    Some(_) => format!("{link}, cifrado"),
+                    None => link,
                 };
                 let mut k = Kvm::new(t, &self.layout).map_err(kerr)?;
                 let name = k.dongle_name().ok().flatten();

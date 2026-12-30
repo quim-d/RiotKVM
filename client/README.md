@@ -186,6 +186,13 @@ Cambios: decodificación MJPEG directa a RGBA con libjpeg-turbo (`mozjpeg`, sin 
 
 ## 3d. BLE (hito a y b)
 
+**Propietarios y cifrado (firmware 1.5.0, BLE proto 2; contrato en `docs/PROPIEDAD.md`).** El cliente solo se conecta
+a dongles emparejados (`<state_dir>/dongles.json`, 0600, con `client_id`); con ellos hace HELLO/CHALLENGE/AUTH/AUTHED
+y cifra cada bloque (AES-128-CCM, `riotkvm-core/src/sec.rs`). Firmware antiguo: en claro, con el aviso «conexión sin
+cifrar». Emparejar: mantener BOOT 2,5 s y `riotkvm pair` (o «Emparejar» en el cajón Dongle → «Dongles»). Otros:
+`riotkvm dongles`, `riotkvm owners [--quitar N]`, `riotkvm forget <id|nombre>`, `--take` para quitárselo a otro
+equipo (el MCP y el servicio nunca lo hacen: `[ocupado]`). `--port ble-mock` arranca ya emparejado.
+
 Contrato: `docs/PROTOCOL.md` "BLE v1" (nombre `RiotKVM`, antes `QKVM` y `QuimKVM`: se descubre por UUID y se aceptan los tres; servicio `7d0d1000-9b6e-4b7a-8d3f-2a5c6e1f0001`, CMD `...0002` write sin respuesta, EVT `...0003` notify, INFO `...0004` read; registros `[op][len][payload]` LE concatenables). Implementado SIN inventar nada fuera de esa sección.
 
 Capas (todo en `riotkvm-core`):

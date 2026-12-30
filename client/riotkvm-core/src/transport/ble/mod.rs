@@ -13,9 +13,12 @@ pub mod remember;
 
 pub use gatt::*;
 
-use super::{Confirm, LinkState, TEvent, Trace, Transport};
+use super::{Confirm, LinkState, SecInfo, TEvent, Trace, Transport};
+use crate::dongles::{Keyring, Prefs, Store};
 use crate::error::{Error, Result};
+use crate::sec;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -97,6 +100,10 @@ pub trait Codec: Send {
     fn info_name(&self, _bytes: &[u8]) -> Option<String> {
         None
     }
+    /// `(dongle_id, sec_flags)` si el firmware tiene propietarios y cifrado (CAP_SEC). `None` = en claro.
+    fn info_sec(&self, _bytes: &[u8]) -> Option<(sec::Id, u8)> {
+        None
+    }
     /// INFO crudo -> texto legible.
     fn info_text(&self, bytes: &[u8]) -> String {
         format!("{bytes:02x?}")
@@ -120,6 +127,81 @@ impl Codec for PendingSpec {
     }
 }
 
+/// Qué dongle quiere el cliente y con qué claves: lo comparten el hilo BLE y la interfaz (pestaña Dongles).
+pub struct BleCtl {
+    pub keyring: Keyring,
+    prefs: Mutex<Prefs>,
+    /// Sube al cambiar de dongle o pedir emparejar: el hilo BLE suelta el enlace y vuelve a elegir.
+    gen: AtomicU64,
+    /// Nombre de este equipo para PAIR.
+    pub host_name: String,
+    /// `dongle_id` del enlace autenticado actual.
+    connected: Mutex<Option<sec::Id>>,
+}
+
+impl std::fmt::Debug for BleCtl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "BleCtl {{ prefs: {:?} }}", self.prefs())
+    }
+}
+
+impl BleCtl {
+    pub fn new(keyring: Keyring) -> Arc<BleCtl> {
+        BleCtl::named(keyring, &sec::host_name(crate::config::env("HOST_NAME").as_deref()))
+    }
+    /// Con un nombre de equipo concreto para PAIR (`riotkvm pair --name`).
+    pub fn named(keyring: Keyring, host_name: &str) -> Arc<BleCtl> {
+        Arc::new(BleCtl { keyring, prefs: Mutex::new(Prefs::default()), gen: AtomicU64::new(0), host_name: sec::host_name(Some(host_name)), connected: Mutex::new(None) })
+    }
+    /// El almacén del directorio de estado.
+    pub fn from_state_dir() -> Arc<BleCtl> {
+        BleCtl::new(Store::open().shared())
+    }
+    pub fn prefs(&self) -> Prefs {
+        self.prefs.lock().unwrap().clone()
+    }
+    /// Cambia lo que se quiere; si cambia, el enlace actual se suelta y se vuelve a elegir.
+    pub fn set_prefs(&self, p: Prefs) {
+        let mut g = self.prefs.lock().unwrap();
+        if *g != p {
+            *g = p;
+            self.gen.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    /// Conectar a un dongle concreto (`take`: quitárselo a otro propietario).
+    pub fn connect_to(&self, dongle_id: &str, take: bool) {
+        self.set_prefs(Prefs { target: Some(dongle_id.to_ascii_lowercase()), take, pair: None });
+    }
+    /// Emparejar un dongle (o el que esté en emparejamiento, `*`) y quedarse con él.
+    pub fn pair(&self, dongle_id: &str) {
+        self.set_prefs(Prefs { target: None, take: true, pair: Some(dongle_id.to_ascii_lowercase()) });
+    }
+    /// Volver al modo automático (propios, el recordado primero).
+    pub fn auto(&self) {
+        self.set_prefs(Prefs::default());
+    }
+    /// Suelta el enlace y vuelve a elegir con lo mismo.
+    pub fn kick(&self) {
+        self.gen.fetch_add(1, Ordering::SeqCst);
+    }
+    fn generation(&self) -> u64 {
+        self.gen.load(Ordering::SeqCst)
+    }
+    /// `dongle_id` del enlace autenticado actual.
+    pub fn connected(&self) -> Option<sec::Id> {
+        *self.connected.lock().unwrap()
+    }
+    /// Tras emparejar: deja de pedirlo y se queda con ese dongle (sin cortar el enlace recién autenticado).
+    fn paired(&self, dongle_id: &sec::Id) {
+        *self.prefs.lock().unwrap() = Prefs { target: Some(sec::hex(dongle_id)), take: false, pair: None };
+    }
+    fn pair_failed(&self) {
+        let mut g = self.prefs.lock().unwrap();
+        g.pair = None;
+        g.take = false;
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct BleOptions {
     /// Esperas entre intentos de reconexión.
@@ -129,6 +211,8 @@ pub struct BleOptions {
     pub reply_timeout: Duration,
     /// Hueco mínimo entre escrituras de movimiento puro (~medio intervalo BLE). `RIOTKVM_BLE_MOVE_GAP_US` lo cambia.
     pub move_gap: Duration,
+    /// Qué dongle y con qué claves (por defecto: almacén en memoria, vacío; los binarios usan el del directorio de estado).
+    pub ctl: Arc<BleCtl>,
 }
 
 impl Default for BleOptions {
@@ -138,6 +222,7 @@ impl Default for BleOptions {
             open_timeout: Duration::ZERO,
             reply_timeout: Duration::from_secs(2),
             move_gap: Duration::from_micros(crate::config::env("BLE_MOVE_GAP_US").and_then(|v| v.parse().ok()).unwrap_or(7000)),
+            ctl: BleCtl::new(Store::memory().shared()),
         }
     }
 }
@@ -156,6 +241,7 @@ struct Shared {
     pending_err: Mutex<Option<Error>>,
     events: Mutex<VecDeque<TEvent>>,
     trace: Arc<Trace>,
+    security: Mutex<Option<SecInfo>>,
 }
 
 pub struct BleTransport {
@@ -177,6 +263,7 @@ impl BleTransport {
             pending_err: Mutex::new(None),
             events: Mutex::new(VecDeque::new()),
             trace: Arc::new(Trace::new(Trace::CAP)),
+            security: Mutex::new(None),
         });
         let (sh, o, tx2) = (shared.clone(), opts.clone(), tx.clone());
         let join = std::thread::Builder::new()
@@ -193,6 +280,11 @@ impl BleTransport {
         loop {
             match t.link_state() {
                 Some(LinkState::Connected { .. }) => return Ok(t),
+                // no es tuyo, en uso por otro, sin emparejar...: esperar no lo arregla
+                Some(LinkState::Reconnecting { reason, .. }) if fatal(&reason) => {
+                    let _ = t.close();
+                    return Err(if reason.starts_with("[ocupado]") || reason.starts_with("[no-propietario]") || reason.starts_with("[para-emparejar]") { Error::DeviceNotFound(reason) } else { Error::Device(reason) });
+                }
                 other => {
                     if start.elapsed() >= timeout {
                         let why = other.map(|s| s.describe()).unwrap_or_default();
@@ -210,6 +302,114 @@ impl BleTransport {
 
     fn down(&self) -> Error {
         Error::Transport(format!("sin enlace BLE ({})", self.shared.state.lock().unwrap().describe()))
+    }
+
+    /// El control de dongle/claves con el que se abrió.
+    pub fn ctl(&self) -> Arc<BleCtl> {
+        self.opts.ctl.clone()
+    }
+}
+
+/// Motivo de fallo que no se arregla reintentando (ver `sec::MSG_*`).
+fn fatal(reason: &str) -> bool {
+    ["[ocupado]", "[no-propietario]", "[para-emparejar]", "[no-emparejando]", "[lleno]", "[autenticación]"].iter().any(|p| reason.starts_with(p))
+}
+
+/// Enlace cifrado: cada escritura CMD y cada notificación EVT es un bloque AES-CCM.
+struct SecureLink {
+    inner: Box<dyn GattLink>,
+    tx: sec::Cipher,
+    rx: sec::Cipher,
+}
+
+impl GattLink for SecureLink {
+    fn id(&self) -> String {
+        self.inner.id()
+    }
+    fn name(&self) -> String {
+        self.inner.name()
+    }
+    fn mtu(&self) -> usize {
+        self.inner.mtu()
+    }
+    fn max_write(&self) -> usize {
+        self.inner.max_write().saturating_sub(sec::TAG_LEN)
+    }
+    fn write_cmd(&mut self, data: &[u8]) -> Result<()> {
+        let b = self.tx.seal(data);
+        self.inner.write_cmd(&b)
+    }
+    fn read_info(&mut self) -> Result<Vec<u8>> {
+        self.inner.read_info()
+    }
+    fn disconnect(&mut self) {
+        self.inner.disconnect()
+    }
+    fn open_evt(&mut self, evt: Vec<u8>) -> Result<Vec<u8>> {
+        self.rx.open(&evt).ok_or_else(|| Error::Transport(sec::MSG_BAD_BLOCK.into()))
+    }
+}
+
+/// Escribe registros en claro agrupados en escrituras que quepan.
+fn write_records(link: &mut dyn GattLink, recs: &[Vec<u8>]) -> Result<()> {
+    let max = link.max_write();
+    let mut buf: Vec<u8> = Vec::new();
+    for r in recs {
+        if !buf.is_empty() && buf.len() + r.len() > max {
+            link.write_cmd(&buf)?;
+            buf.clear();
+        }
+        buf.extend_from_slice(r);
+    }
+    if !buf.is_empty() {
+        link.write_cmd(&buf)?;
+    }
+    Ok(())
+}
+
+/// MTU mínima para que quepan los EVT STATS cifrados (19 B + 8 de tag + 3 de ATT).
+pub const MIN_MTU_STATS: usize = 30;
+
+/// Plazo del apretón de manos (el dongle corta a los 5 s).
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Empareja (si se pide) y autentica. `Err(None)` = se pidió cerrar el transporte.
+fn handshake(link: &mut dyn GattLink, rx: &Receiver<Inbox>, carry: &mut VecDeque<Inbox>, ctl: &BleCtl, did: sec::Id, dongle_name: &str, sh: &Shared) -> std::result::Result<sec::Authed, Option<Error>> {
+    let (key, cid) = {
+        let mut st = ctl.keyring.lock().unwrap();
+        st.reload(); // otro proceso (la CLI) pudo emparejar u olvidar
+        (st.key(&did), st.client_id)
+    };
+    let want_pair = ctl.prefs().pair.is_some_and(|p| p == "*" || p == sec::hex(&did));
+    let (mut hs, first) = sec::Handshake::start(did, cid, key, want_pair.then_some(ctl.host_name.as_str())).map_err(Some)?;
+    write_records(link, &first).map_err(Some)?;
+    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Some(Error::Device(sec::MSG_TIMEOUT.into())));
+        }
+        match rx.recv_timeout(left) {
+            Ok(Inbox::Evt(b)) => match hs.on_evt(&b).map_err(Some)? {
+                sec::Step::Send(r) => write_records(link, &r).map_err(Some)?,
+                sec::Step::Wait => {}
+                sec::Step::Done(a) => {
+                    if let Some(k) = a.paired {
+                        let r = ctl.keyring.lock().unwrap().add(&did, dongle_name, &k, Some(&link.id()));
+                        ctl.paired(&did);
+                        sh.events.lock().unwrap().push_back(TEvent::Paired(r.map(|_| sec::hex(&did)).map_err(|e| e.message().to_string())));
+                    } else {
+                        ctl.keyring.lock().unwrap().seen_as(&did, &link.id());
+                    }
+                    return Ok(*a);
+                }
+            },
+            Ok(Inbox::Lost(r)) => return Err(Some(Error::Transport(r))),
+            Ok(Inbox::Close) => return Err(None),
+            Ok(m) => carry.push_back(m),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Err(None),
+        }
     }
 }
 
@@ -310,6 +510,10 @@ impl Transport for BleTransport {
         Some(self.shared.state.lock().unwrap().clone())
     }
 
+    fn security(&self) -> Option<SecInfo> {
+        self.shared.security.lock().unwrap().clone()
+    }
+
     fn ping(&mut self) -> Result<Duration> {
         if !self.shared.state.lock().unwrap().is_connected() {
             return Err(self.down());
@@ -391,7 +595,7 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                 }
             }
             let mut status = |s: LinkState| set_state(&sh, s);
-            match connector.connect(tx.clone(), &mut status) {
+            match connector.connect(tx.clone(), &mut status, &opts.ctl) {
                 Ok(l) => break l,
                 Err(e) => {
                     attempt += 1;
@@ -410,12 +614,19 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
             }
         };
         let mut link = link;
+        let gen0 = opts.ctl.generation();
         // compatibilidad de protocolo: se lee INFO antes de dar el enlace por bueno
         let mut info_name = None;
         let mut has_sync = false;
+        let mut sec_id = None;
+        let mut sec_flags = 0u8;
         if let Ok(info) = link.read_info() {
             info_name = codec.info_name(&info);
             has_sync = codec.info_has_sync(&info);
+            if let Some((id, f)) = codec.info_sec(&info) {
+                sec_id = Some(id);
+                sec_flags = f;
+            }
             if let Err(e) = codec.check_info(&info) {
                 link.disconnect();
                 attempt += 1;
@@ -424,17 +635,76 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                 continue 'outer;
             }
         }
-        let mtu = link.mtu();
-
-        // el nombre de INFO manda sobre el anunciado: macOS/Windows cachean el nombre GAP de un dispositivo ya visto
-        set_state(&sh, LinkState::Connected { name: info_name.unwrap_or_else(|| link.name()), mtu });
+        let name = info_name.unwrap_or_else(|| link.name());
         // un `Lost` de un enlace anterior que quedara en cola no debe tumbar este
         let mut carry: VecDeque<Inbox> = VecDeque::new();
         while let Ok(m) = rx.try_recv() {
-            if !matches!(m, Inbox::Lost(_)) {
-                carry.push_back(m);
+            match m {
+                Inbox::Lost(_) => {}
+                Inbox::Close => break 'outer,
+                // con cifrado, lo que llegó en claro antes de autenticar (STATE al suscribirse...) no vale
+                Inbox::Evt(_) if sec_id.is_some() => {}
+                m => carry.push_back(m),
             }
         }
+        // el anuncio pudo llegar sin manufacturer data (va en el scan response): INFO también dice si lo usa otro
+        let busy = sec_id.is_some() && sec_flags & sec::F_IN_USE != 0 && !opts.ctl.prefs().take;
+        let info = match sec_id {
+            Some(_) if busy => {
+                link.disconnect();
+                attempt += 1;
+                set_state(&sh, LinkState::Reconnecting { attempt, reason: sec::MSG_IN_USE.into() });
+                let t0 = Instant::now();
+                while t0.elapsed() < Duration::from_millis(1500) && opts.ctl.generation() == gen0 {
+                    match rx.recv_timeout(Duration::from_millis(20)) {
+                        Ok(Inbox::Close) => break 'outer,
+                        Ok(m) => drop_unsent(&sh, m),
+                        Err(_) => {}
+                    }
+                }
+                continue 'outer;
+            }
+            Some(did) => match handshake(link.as_mut(), &rx, &mut carry, &opts.ctl, did, &name, &sh) {
+                Ok(a) => {
+                    *opts.ctl.connected.lock().unwrap() = Some(did);
+                    // quitárselo a otro vale una vez: si luego nos lo quitan, no se recupera solo (sin ping-pong)
+                    opts.ctl.prefs.lock().unwrap().take = false;
+                    link = Box::new(SecureLink { inner: link, tx: a.tx, rx: a.rx });
+                    SecInfo { dongle_id: Some(sec::hex(&did)), secure: true, displaced: a.displaced }
+                }
+                Err(None) => {
+                    link.disconnect();
+                    break 'outer;
+                }
+                Err(Some(e)) => {
+                    link.disconnect();
+                    if opts.ctl.prefs().pair.is_some() {
+                        opts.ctl.pair_failed();
+                        sh.events.lock().unwrap().push_back(TEvent::Paired(Err(e.message().to_string())));
+                    }
+                    attempt += 1;
+                    set_state(&sh, LinkState::Reconnecting { attempt, reason: e.message().to_string() });
+                    // no es tuyo, sin respuesta...: sin martillear al dongle (atento a Close y a un cambio de dongle)
+                    let t0 = Instant::now();
+                    while t0.elapsed() < Duration::from_millis(1500) && opts.ctl.generation() == gen0 {
+                        match rx.recv_timeout(Duration::from_millis(20)) {
+                            Ok(Inbox::Close) => break 'outer,
+                            Ok(m) => drop_unsent(&sh, m),
+                            Err(_) => {}
+                        }
+                    }
+                    continue 'outer;
+                }
+            },
+            None => SecInfo { dongle_id: None, secure: false, displaced: false },
+        };
+        let mtu = link.mtu();
+        let secure = info.secure;
+        *sh.security.lock().unwrap() = Some(info.clone());
+        sh.events.lock().unwrap().push_back(TEvent::Security(info));
+
+        // el nombre de INFO manda sobre el anunciado: macOS/Windows cachean el nombre GAP de un dispositivo ya visto
+        set_state(&sh, LinkState::Connected { name, mtu });
         let mut waiting: VecDeque<Waiting> = VecDeque::new();
         let mut ping: Option<(u32, Instant, Sender<Result<Duration>>)> = None;
         let mut sync: Option<(u32, Instant, Sender<Result<Confirm>>)> = None;
@@ -470,6 +740,10 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                 let p = sync.take().unwrap();
                 let _ = p.2.send(Err(Error::Transport("el dongle no confirma lo enviado (timeout BLE)".into())));
             }
+            // otro dongle, emparejar...: se suelta este enlace y se vuelve a elegir
+            if opts.ctl.generation() != gen0 {
+                break 'serve "cambio de dongle".to_string();
+            }
             let Some(first) = first else { continue };
             // drenar todo lo pendiente para agrupar en escrituras
             let mut batch = vec![first];
@@ -503,7 +777,7 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                     }
                 }
             }
-            let max_payload = mtu.saturating_sub(3).max(20);
+            let max_payload = link.max_write();
             let mut buf: Vec<u8> = Vec::new();
             #[allow(unused_assignments)]
             let mut last_start = 0usize;
@@ -552,6 +826,10 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                     }
                     Inbox::Lost(r) => break 'batch Err(r),
                     Inbox::Evt(bytes) => {
+                        let bytes = match link.open_evt(bytes) {
+                            Ok(b) => b,
+                            Err(e) => break 'batch Err(e.message().to_string()),
+                        };
                         for d in codec.decode(&bytes) {
                             match d {
                                 Decoded::Reply(line) => {
@@ -625,6 +903,14 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                             }
                         }
                     }
+                    // cifrado con MTU < 30: el firmware descarta los EVT STATS (19 B + tag no caben)
+                    Inbox::Out { line, reply, .. } if secure && mtu < MIN_MTU_STATS && line.starts_with("stats") => {
+                        let e = Error::Device(format!("con el enlace cifrado y MTU {mtu} los contadores no caben en una notificación (hace falta MTU 30 o más): usa -p COMx con el dongle enchufado a este equipo"));
+                        match reply {
+                            Some(r) => drop(r.send(Err(e))),
+                            None => drop(sh.pending_err.lock().unwrap().get_or_insert(e)),
+                        }
+                    }
                     Inbox::Out { line, reply, t: t_enq } => match codec.encode(&line) {
                         Err(e) => match reply {
                             Some(r) => {
@@ -658,6 +944,10 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                                     waiting.push_back(Waiting { reply: r, since: Instant::now() });
                                 }
                                 for f in frames {
+                                    if f.len() > max_payload {
+                                        sh.pending_err.lock().unwrap().get_or_insert(too_big(f.len(), max_payload));
+                                        continue;
+                                    }
                                     if let Err(e) = link.write_cmd(&f) {
                                         break 'batch Err(e.message().to_string());
                                     }
@@ -667,6 +957,10 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
                                     let _ = r.send(Ok("ok".into()));
                                 }
                                 for f in frames {
+                                    if f.len() > max_payload {
+                                        sh.pending_err.lock().unwrap().get_or_insert(too_big(f.len(), max_payload));
+                                        continue;
+                                    }
                                     if !codec.concat_ok() {
                                         write_buf!();
                                         if let Err(e) = link.write_cmd(&f) {
@@ -732,10 +1026,17 @@ fn link_thread(mut connector: Box<dyn GattConnector>, mut codec: Box<dyn Codec>,
             sh.pending_err.lock().unwrap().get_or_insert(Error::Transport(format!("enlace BLE perdido sin confirmar lo último enviado: {lost}")));
         }
         link.disconnect();
+        *opts.ctl.connected.lock().unwrap() = None;
+        *sh.security.lock().unwrap() = None;
         attempt = 1;
         set_state(&sh, LinkState::Reconnecting { attempt, reason: lost });
     }
+    *opts.ctl.connected.lock().unwrap() = None;
     set_state(&sh, LinkState::Searching);
+}
+
+fn too_big(len: usize, max: usize) -> Error {
+    Error::Usage(format!("orden de {len} B: no cabe en una escritura de {max} B (MTU del enlace; con MTU 23 y cifrado solo caben 12 B)"))
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@
 mod app;
 mod clip;
 mod dlog;
+mod dongles;
 mod hook;
 mod i18n;
 mod icons;
@@ -184,6 +185,14 @@ fn main() -> eframe::Result {
         Choice::Mock => "mock".to_string(),
         Choice::Serial(p) => p.clone().unwrap_or_else(|| i18n::t("tr.serial").into()),
     };
+    // qué dongle y con qué claves: lo comparten el hilo BLE y la pestaña Dongles (ble-mock: almacén en memoria)
+    let ble_ctl = match &choice {
+        Choice::BleMock => Some(riotkvm_core::transport::ble::BleCtl::new(riotkvm_core::dongles::Store::memory().shared())),
+        Choice::Auto | Choice::Ble => Some(select::ble_options().ctl),
+        _ => None,
+    };
+    let ble_ctl2 = ble_ctl.clone();
+    let choice2 = choice.clone();
     // BLE se reconecta solo dentro del transporte: el conector se llama una vez. Si no hay adaptador BLE
     // (y hay un dongle por serie), cae a serie para que "abrir y funcionar" siga valiendo.
     let connector: Connector = Box::new(move || -> riotkvm_core::Result<Box<dyn Transport>> {
@@ -201,14 +210,18 @@ fn main() -> eframe::Result {
                     None => m,
                 }))
             }
-            Choice::Auto => match select::spawn_ble() {
+            Choice::BleMock => {
+                let opts = riotkvm_core::transport::ble::BleOptions { ctl: ble_ctl2.clone().unwrap(), ..Default::default() };
+                Ok(Box::new(select::ble_sim_secure(opts).0))
+            }
+            Choice::Auto => match select::spawn_ble_with(riotkvm_core::transport::ble::BleOptions { ctl: ble_ctl2.clone().unwrap(), ..Default::default() }) {
                 Ok(t) => Ok(Box::new(t)),
                 Err(e) => {
                     eprintln!("riotkvm-gui: BLE no disponible ({e}); probando serie");
                     Ok(Box::new(SerialTransport::open(None)?))
                 }
             },
-            Choice::Ble => Ok(Box::new(select::spawn_ble()?)),
+            Choice::Ble => Ok(Box::new(select::spawn_ble_with(riotkvm_core::transport::ble::BleOptions { ctl: ble_ctl2.clone().unwrap(), ..Default::default() })?)),
             other => select::open(other, Duration::from_secs(1)),
         }
     });
@@ -230,6 +243,8 @@ fn main() -> eframe::Result {
         exit_after: a.exit_after.map(Duration::from_secs_f64),
         start_captured: a.start_captured,
         share,
+        ble_ctl,
+        choice: choice2,
     };
     let layout = riotkvm_core::config::effective_layout(a.layout.as_deref());
     let layout = riotkvm_core::layouts::canonical(&layout).unwrap_or("es").to_string();

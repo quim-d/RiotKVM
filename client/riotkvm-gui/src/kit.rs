@@ -226,6 +226,16 @@ pub fn warn_badge(ui: &mut Ui, text: &str) {
     ui.painter().galley(Pos2::new(rect.min.x + 7.0, rect.center().y - g.size().y / 2.0), g, k.on_warn_fill);
 }
 
+/// Etiqueta de aviso con explicación al pasar el ratón.
+pub fn warn_badge_tip(ui: &mut Ui, text: &str, tip: &str) {
+    let k = tk();
+    let g = ui.painter().layout_no_wrap(text.to_string(), theme::bold(11.0), k.on_warn_fill);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 14.0, 20.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(k.rs), k.warn_fill);
+    ui.painter().galley(Pos2::new(rect.min.x + 7.0, rect.center().y - g.size().y / 2.0), g, k.on_warn_fill);
+    resp.on_hover_text(tip);
+}
+
 /// Título de sección del cajón: pequeño, gris, en mayúsculas.
 pub fn section(ui: &mut Ui, text: &str) {
     ui.add_space(4.0);

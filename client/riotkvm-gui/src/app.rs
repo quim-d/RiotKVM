@@ -186,6 +186,9 @@ pub struct Options {
     pub start_captured: bool,
     /// Compartir el dongle y la pantalla con los agentes por el socket local.
     pub share: bool,
+    /// Control del dongle BLE (pestaña Dongles). `None` = serie o mock.
+    pub ble_ctl: Option<std::sync::Arc<riotkvm_core::transport::ble::BleCtl>>,
+    pub choice: riotkvm_core::transport::select::Choice,
 }
 
 pub struct App {
@@ -264,6 +267,8 @@ pub struct App {
     /// Firmware del dongle conectado (de `info`).
     fw: Option<riotkvm_core::FwVersion>,
     tools: crate::tools::Tools,
+    /// Enlace BLE en claro (firmware anterior a 1.5.0): aviso en la barra de estado.
+    insecure: bool,
     share: crate::share::Share,
 }
 
@@ -394,7 +399,9 @@ impl App {
             upd: crate::updates::Updates::new(),
             fw: None,
             tools: Default::default(),
+            insecure: false,
         };
+        app.tools.set_ble(app.opts.ble_ctl.clone(), app.opts.choice.clone());
         app.layout = riotkvm_core::layouts::canonical(&app.opts.layout).unwrap_or("es").to_string();
         app.modes = app.opts.modes.clone();
         app.src_pref = app.opts.src_pref.clone();
@@ -671,6 +678,7 @@ impl App {
                     dlog!("enlace: {l:?}");
                     self.tools.on_link(l.is_connected());
                     if !l.is_connected() {
+                        self.insecure = false;
                         self.status = None;
                         self.rtt_us = None;
                         self.fw = None;
@@ -699,6 +707,22 @@ impl App {
                 }
                 Event::Led(l) => self.settings.on_led(l),
                 Event::Name(n) => self.tools.on_name(n),
+                Event::Security(i) => {
+                    dlog!("seguridad del enlace: {i:?}");
+                    self.insecure = !i.secure;
+                    if i.displaced {
+                        self.note(t("dg.took"), false);
+                    }
+                    self.tools.on_security(i);
+                }
+                Event::Paired(r) => {
+                    match &r {
+                        Ok(_) => self.note(tf!("dg.paired", self.tools.dongle_name().unwrap_or("RiotKVM")), false),
+                        Err(e) => self.note(tf!("dg.pair_failed", e), true),
+                    }
+                    self.tools.on_paired(r);
+                }
+                Event::Owners(r) => self.tools.on_owners(r),
                 Event::DeviceError(m) => {
                     dlog::bump(&ERRORS);
                     dlog!("ERROR del dongle: {m}");
@@ -1714,6 +1738,9 @@ impl App {
                         if *boot {
                             kit::warn_badge(ui, t("bar.bios"));
                         }
+                        if self.insecure {
+                            kit::warn_badge_tip(ui, t("st.insecure"), t("st.insecure_tip"));
+                        }
                         ui.add_space(6.0);
                         // luces del teclado del servidor: encendida = rellena; apagada = solo el contorno, legible
                         let leds_r = ui.horizontal(|ui| {
@@ -1869,6 +1896,9 @@ impl App {
                         self.tools.body(ui, ctx);
                         if let Some(n) = self.tools.take_rename() {
                             self.send(Cmd::SetName(n));
+                        }
+                        for c in self.tools.take_cmds() {
+                            self.send(c);
                         }
                     }
                 }

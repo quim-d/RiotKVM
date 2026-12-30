@@ -51,6 +51,10 @@ pub enum Cmd {
     /// reinicia (el servidor lo vuelve a enumerar y el enlace se reconecta solo). Antes se suelta todo.
     SetMode(char),
     ReleaseAll,
+    /// Lee los propietarios del dongle conectado (BLE proto 2). Respuesta: `Event::Owners`.
+    Owners,
+    /// Quita un propietario del dongle (`0xFF` = a este equipo: «Liberar este dongle»). Después se vuelve a leer la lista.
+    ForgetOwner(u8),
     /// Comparte la sesión con agentes: a partir de aquí la entrada de la persona les quita el control.
     Share(Arc<Control>),
     /// Orden de un agente conectado por el socket local.
@@ -243,6 +247,12 @@ pub enum Event {
     Name(Option<String>),
     /// Versión del firmware (campo `fw=` de `info`, al conectar). `None` = firmware anterior al versionado.
     Firmware(Option<crate::FwVersion>),
+    /// Seguridad del enlace (BLE): cifrado o en claro (firmware antiguo), qué dongle, si se ha desplazado a otro.
+    Security(crate::transport::SecInfo),
+    /// Resultado de emparejar: `Ok(dongle_id)` o el motivo.
+    Paired(std::result::Result<String, String>),
+    /// Propietarios del dongle conectado (o por qué no se pudieron leer).
+    Owners(std::result::Result<Vec<crate::sec::Owner>, String>),
 }
 
 pub type Connector = Box<dyn FnMut() -> Result<Box<dyn Transport>> + Send>;
@@ -342,7 +352,7 @@ fn apply(k: &mut Kvm, co: &mut MouseCoalescer, c: Cmd, opts: SessionOpts) -> Res
         Cmd::Repeat { .. } | Cmd::Paste(_) => Ok(()), // los trata `run` (necesitan eventos y cancelación)
         Cmd::Type(s) => k.type_text(&s, 0.0),
         Cmd::ReleaseAll => k.release_all(),
-        Cmd::Share(_) | Cmd::Agent(_) | Cmd::SetOpts(_) | Cmd::SetLed(_) | Cmd::SetName(_) | Cmd::SetMode(_) | Cmd::Quit | Cmd::MouseAbs { .. } | Cmd::MouseRel { .. } => Ok(()), // los trata `run`
+        Cmd::Share(_) | Cmd::Agent(_) | Cmd::SetOpts(_) | Cmd::SetLed(_) | Cmd::SetName(_) | Cmd::SetMode(_) | Cmd::Owners | Cmd::ForgetOwner(_) | Cmd::Quit | Cmd::MouseAbs { .. } | Cmd::MouseRel { .. } => Ok(()), // los trata `run`
     }
 }
 
@@ -724,6 +734,20 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
                             co.flush_into(k).and_then(|_| k.raw(&l.cmd())).map(|_| emit(Event::Led(Some(l))))
                         }
                         Cmd::SetName(n) => co.flush_into(k).and_then(|_| k.set_name(&n)).map(|n| emit(Event::Name(Some(n)))),
+                        Cmd::Owners => {
+                            emit(Event::Owners(co.flush_into(k).and_then(|_| k.owners()).map_err(|e| e.message().to_string())));
+                            Ok(())
+                        }
+                        Cmd::ForgetOwner(slot) => {
+                            let r = co.flush_into(k).and_then(|_| k.raw(&if slot == 0xFF { "forget me".into() } else { format!("forget {slot}") })).and_then(|_| if slot == 0xFF { k.t.flush() } else { k.t.confirm().map(|_| ()) });
+                            match r {
+                                // tras liberarse a sí mismo el dongle corta: no hay lista que leer
+                                Ok(()) if slot != 0xFF => emit(Event::Owners(k.owners().map_err(|e| e.message().to_string()))),
+                                Ok(()) => {}
+                                Err(e) => emit(Event::Owners(Err(e.message().to_string()))),
+                            }
+                            Ok(())
+                        }
                         Cmd::SetMode(m) => co
                             .flush_into(k)
                             .and_then(|_| k.release_all())
@@ -767,6 +791,8 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
                         }
                     }
                     TEvent::Rtt(us) => emit(Event::Rtt(us)),
+                    TEvent::Security(i) => emit(Event::Security(i)),
+                    TEvent::Paired(r) => emit(Event::Paired(r)),
                 }
             }
             if failure.is_none() && need_led && up {
@@ -1509,5 +1535,133 @@ mod tests {
         s.send(Cmd::Button { name: "left", down: true, rel: false });
         wait_until(|| sim.state().buttons_abs == 1);
         assert_eq!(sim.state().buttons_rel, 0);
+    }
+
+    // ---------- propietarios y cifrado (BLE proto 2) de punta a punta: sesión -> transporte -> dongle simulado ----------
+
+    use crate::ble_v1::sim::Sim;
+    use crate::dongles::Store;
+    use crate::transport::ble::{mockble::MockDongle, BleCtl, BleOptions, BleTransport};
+    use crate::transport::SecInfo;
+
+    fn sec_rig(sim: &Sim, ctl: Arc<BleCtl>) -> (Session, MockDongle) {
+        let link = crate::transport::select::sim_link(sim);
+        let opts = BleOptions { ctl, backoff: vec![Duration::from_millis(5), Duration::from_millis(20)], ..BleOptions::default() };
+        let t = BleTransport::spawn(link.connector(), Box::new(crate::ble_v1::BleV1::new()), opts);
+        let slot = Arc::new(Mutex::new(Some(t)));
+        let s = Session::spawn(Box::new(move || slot.lock().unwrap().take().map(|t| Box::new(t) as Box<dyn Transport>).ok_or(Error::DeviceNotFound("consumido".into()))), "es", None).unwrap();
+        (s, link)
+    }
+
+    /// Espera un evento que cumpla `f` (hasta 20 s) y lo devuelve.
+    fn wait_event(s: &Session, what: &str, f: impl Fn(&Event) -> bool) -> Event {
+        let t0 = Instant::now();
+        loop {
+            match s.events.recv_timeout(Duration::from_millis(50)) {
+                Ok(e) if f(&e) => return e,
+                _ => assert!(t0.elapsed() < Duration::from_secs(20), "no llegó: {what}"),
+            }
+        }
+    }
+
+    fn reconnecting_with(s: &Session, prefix: &str) -> String {
+        match wait_event(s, prefix, |e| matches!(e, Event::Link(LinkState::Reconnecting { reason, .. }) if reason.starts_with(prefix))) {
+            Event::Link(LinkState::Reconnecting { reason, .. }) => reason,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn empareja_y_conecta_cifrado() {
+        let sim = Sim::secure();
+        let ctl = BleCtl::new(Store::memory().shared());
+        ctl.pair("*");
+        let (s, link) = sec_rig(&sim, ctl.clone());
+        let did = crate::sec::hex(&sim.dongle_id().unwrap());
+        assert_eq!(wait_event(&s, "Paired", |e| matches!(e, Event::Paired(_))), Event::Paired(Ok(did.clone())));
+        assert!(matches!(wait_event(&s, "Security", |e| matches!(e, Event::Security(_))), Event::Security(SecInfo { secure: true, displaced: false, dongle_id: Some(ref d) }) if *d == did));
+        // la clave queda en el almacén y el dongle tiene la misma
+        let (cid, key) = {
+            let st = ctl.keyring.lock().unwrap();
+            (st.client_id, st.key(&sim.dongle_id().unwrap()).expect("clave guardada"))
+        };
+        assert_eq!(sim.state().sec.unwrap().owners[0].1, key);
+        assert_eq!(ctl.prefs().pair, None, "emparejar ya no está pedido");
+        // órdenes: llegan al HID y por el aire no viajan en claro
+        let n0 = link.writes().len();
+        s.send(Cmd::Key { usage: 0x04, down: true });
+        wait_until(|| sim.state().keys.contains(&4));
+        assert!(link.writes()[n0..].iter().all(|w| !w.windows(3).any(|x| x == [crate::ble_v1::KEY_DOWN, 1, 4])), "KEY_DOWN en claro");
+        // propietarios del dongle conectado
+        s.send(Cmd::Owners);
+        match wait_event(&s, "Owners", |e| matches!(e, Event::Owners(_))) {
+            Event::Owners(Ok(l)) => assert!(l.len() == 1 && l[0].client_id == crate::sec::hex(&cid), "{l:?}"),
+            e => panic!("{e:?}"),
+        }
+        // «Liberar este dongle»: el dongle se queda sin propietarios y corta; al volver ya no es nuestro
+        s.send(Cmd::ForgetOwner(0xFF));
+        reconnecting_with(&s, "[no-propietario]");
+        assert!(sim.state().sec.unwrap().owners.is_empty() && sim.adv().unwrap().pairing());
+    }
+
+    #[test]
+    fn rechaza_un_dongle_ajeno_y_una_clave_que_el_dongle_no_conoce() {
+        // ajeno por el anuncio: ni se conecta
+        let sim = Sim::secure();
+        sim.add_owner([9; 8], [9; 32], "otro");
+        let (s, link) = sec_rig(&sim, BleCtl::new(Store::memory().shared()));
+        reconnecting_with(&s, "[no-propietario]");
+        assert_eq!(link.connects(), 0);
+        drop(s);
+        // con una clave guardada que el dongle ya no tiene (lo borraron con BOOT 10 s): NOT_OWNER al HELLO
+        let ctl = BleCtl::new(Store::memory().shared());
+        ctl.keyring.lock().unwrap().add(&sim.dongle_id().unwrap(), "viejo", &[1; 32], None).unwrap();
+        let (s, link) = sec_rig(&sim, ctl);
+        reconnecting_with(&s, "[no-propietario]");
+        assert!(link.connects() >= 1);
+        assert!(sim.state().keys.is_empty());
+    }
+
+    #[test]
+    fn un_bloque_mal_cifrado_corta_y_se_vuelve_a_autenticar() {
+        let ctl = BleCtl::new(Store::memory().shared());
+        let sim = crate::transport::select::paired_sim(&ctl);
+        let (s, link) = sec_rig(&sim, ctl);
+        wait_event(&s, "Security", |e| matches!(e, Event::Security(SecInfo { secure: true, .. })));
+        wait_link(&s);
+        link.notify(&[0x81, 3, 0x35, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]); // en claro o manipulado: no descifra
+        reconnecting_with(&s, "[cifrado]");
+        wait_event(&s, "Security de nuevo", |e| matches!(e, Event::Security(SecInfo { secure: true, .. })));
+        assert_eq!(link.connects(), 2);
+        s.send(Cmd::Key { usage: 0x05, down: true });
+        wait_until(|| sim.state().keys.contains(&5));
+    }
+
+    #[test]
+    fn en_uso_por_otro_no_se_quita_sin_permiso() {
+        let ctl = BleCtl::new(Store::memory().shared());
+        let sim = crate::transport::select::paired_sim(&ctl);
+        // otro propietario (otro equipo) conectado y autenticado
+        sim.add_owner([7; 8], [7; 32], "otro equipo");
+        let other = sim.connect();
+        sim.authenticate(other, [7; 8], Some([7; 32]), None).unwrap();
+        let (s, link) = sec_rig(&sim, ctl.clone());
+        reconnecting_with(&s, "[ocupado]");
+        assert_eq!(link.connects(), 0);
+        // la persona acepta quitárselo (GUI: «¿quitárselo?»)
+        ctl.connect_to(&crate::sec::hex(&sim.dongle_id().unwrap()), true);
+        assert!(matches!(wait_event(&s, "Security", |e| matches!(e, Event::Security(_))), Event::Security(SecInfo { secure: true, displaced: true, .. })));
+        assert_eq!(sim.take_cut(other).as_deref(), Some("desplazado por otro propietario"));
+    }
+
+    #[test]
+    fn firmware_antiguo_va_en_claro_con_aviso() {
+        let (t, sim, _link) = crate::transport::select::ble_sim(BleOptions::default());
+        assert_eq!(t.security(), Some(SecInfo { dongle_id: None, secure: false, displaced: false }));
+        let slot = Arc::new(Mutex::new(Some(t)));
+        let s = Session::spawn(Box::new(move || slot.lock().unwrap().take().map(|t| Box::new(t) as Box<dyn Transport>).ok_or(Error::DeviceNotFound("consumido".into()))), "es", None).unwrap();
+        assert_eq!(wait_event(&s, "Security", |e| matches!(e, Event::Security(_))), Event::Security(SecInfo::default()));
+        s.send(Cmd::Key { usage: 0x06, down: true });
+        wait_until(|| sim.state().keys.contains(&6));
     }
 }

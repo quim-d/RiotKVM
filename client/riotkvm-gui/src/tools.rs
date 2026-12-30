@@ -22,6 +22,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Tab {
     #[default]
+    Dongles,
     Firmware,
     Sd,
 }
@@ -83,6 +84,7 @@ pub struct Tools {
     pub open: bool,
     env_checked: bool,
     tab: Tab,
+    dongles: crate::dongles::DonglesTab,
     tx: Option<Sender<Msg>>,
     rx: Option<Receiver<Msg>>,
     // nombre del dongle
@@ -124,6 +126,25 @@ impl Tools {
         if !connected {
             self.name = DongleName::Unknown;
         }
+        self.dongles.on_link(connected);
+    }
+
+    /// Control del dongle BLE para la pestaña Dongles (`None` = serie o mock).
+    pub fn set_ble(&mut self, ctl: Option<std::sync::Arc<riotkvm_core::transport::ble::BleCtl>>, choice: riotkvm_core::transport::select::Choice) {
+        self.dongles.set_ble(ctl, choice);
+    }
+    pub fn on_security(&mut self, i: riotkvm_core::transport::SecInfo) {
+        self.dongles.on_security(i);
+    }
+    pub fn on_paired(&mut self, r: Result<String, String>) {
+        self.dongles.on_paired(r);
+    }
+    pub fn on_owners(&mut self, r: Result<Vec<riotkvm_core::sec::Owner>, String>) {
+        self.dongles.on_owners(r);
+    }
+    /// Órdenes para la sesión (leer o quitar propietarios).
+    pub fn take_cmds(&mut self) -> Vec<riotkvm_core::session::Cmd> {
+        self.dongles.take_cmds()
     }
 
     /// Nombre del dongle conectado, si se conoce (para la barra de estado).
@@ -265,7 +286,14 @@ impl Tools {
         if !self.env_checked {
             self.env_checked = true;
             match riotkvm_core::config::env("GUI_TOOLS").as_deref() {
-                Some("fw") => self.open = true,
+                Some("dongles") => {
+                    self.open = true;
+                    self.tab = Tab::Dongles;
+                }
+                Some("fw") => {
+                    self.open = true;
+                    self.tab = Tab::Firmware;
+                }
                 Some("sd") => {
                     self.open = true;
                     self.tab = Tab::Sd;
@@ -286,14 +314,22 @@ impl Tools {
 
     /// Contenido del cajón «Tools».
     pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        if self.installed.is_none() && !self.checking && self.job.is_none() {
+        if self.installed.is_none() && !self.checking && self.job.is_none() && self.tab != Tab::Dongles {
             self.refresh_fw(ctx);
         }
         // pestañas con subrayado (bloqueadas mientras hay un trabajo a medias)
         let busy = self.job.is_some();
-        let sel = if self.tab == Tab::Firmware { 0 } else { 1 };
-        match kit::tabs(ui, &[t("tl.tab_fw"), t("tl.tab_sd")], sel, !busy) {
+        let sel = match self.tab {
+            Tab::Dongles => 0,
+            Tab::Firmware => 1,
+            Tab::Sd => 2,
+        };
+        match kit::tabs(ui, &[t("tl.tab_dongles"), t("tl.tab_fw"), t("tl.tab_sd")], sel, !busy) {
             Some(0) => {
+                self.tab = Tab::Dongles;
+                self.result = None;
+            }
+            Some(1) => {
                 self.tab = Tab::Firmware;
                 self.result = None;
             }
@@ -309,6 +345,11 @@ impl Tools {
         ui.add_space(10.0);
         egui::ScrollArea::vertical().id_salt("tools-body").auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(ui, |ui| {
             match self.tab {
+                Tab::Dongles => {
+                    let name = self.dongle_name().map(String::from);
+                    self.ui_name(ui);
+                    self.dongles.ui(ui, ctx, name.as_deref());
+                }
                 Tab::Firmware => self.ui_firmware(ui, ctx),
                 Tab::Sd => self.ui_sd(ui, ctx),
             }
@@ -376,7 +417,6 @@ impl Tools {
         let busy = self.job.is_some();
         // filas «etiqueta / valor» una debajo de otra: el valor se parte en líneas y nunca ensancha el cajón
         {
-            self.ui_name(ui);
             // instalada y publicada juntas en una tarjeta, para compararlas de un vistazo
             kit::section(ui, t("tl.versions"));
             let k = theme::tk();

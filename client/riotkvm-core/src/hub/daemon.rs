@@ -96,7 +96,8 @@ impl Host for Daemon {
                 let _ = t.close(); // se rinde: se abre de cero
             }
         }
-        let t = select::open(&self.choice, timeout)?;
+        // el servicio es compartido (CLI, MCP): nunca quita el dongle a otro equipo
+        let t = select::open_take(&self.choice, timeout, false)?;
         let name = t.name().to_string();
         *l = Link { t: Some(t), err: None };
         *self.last.lock().unwrap() = Instant::now();

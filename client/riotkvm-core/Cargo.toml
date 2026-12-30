@@ -10,6 +10,13 @@ serde_json.workspace = true
 serde.workspace = true
 unicode-normalization.workspace = true
 serialport.workspace = true
+x25519-dalek.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+aes.workspace = true
+ccm.workspace = true
+getrandom.workspace = true
 
 [features]
 default = []

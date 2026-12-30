@@ -52,6 +52,11 @@ fn ours(services: &[Uuid]) -> bool {
     services.contains(&svc())
 }
 
+/// `dongle_id` y flags de la manufacturer data (firmware 1.5.0+).
+fn adv_of(pr: &btleplug::api::PeripheralProperties) -> Option<crate::sec::Adv> {
+    pr.manufacturer_data.get(&crate::sec::COMPANY_ID).and_then(|d| crate::sec::Adv::parse(d))
+}
+
 /// Ejecuta `f` en un hilo aparte con un tope. CoreBluetooth no contesta NADA si falta el permiso o el Bluetooth está
 /// apagado, y la espera interna de btleplug no vence nunca (`scan --ble` se quedaba colgado).
 fn bounded<T: Send + 'static>(limit: Duration, f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
@@ -105,6 +110,7 @@ fn scan_now(window: Duration, all: bool) -> Result<Vec<Seen>> {
                         rssi: pr.rssi,
                         services: pr.services.iter().map(|u| u.to_string()).collect(),
                         ours: ours(&pr.services),
+                        adv: adv_of(&pr),
                     });
                 }
             }
@@ -158,12 +164,13 @@ impl NativeConnector {
     }
 }
 
-async fn find(a: &Adapter, remembered: &Option<String>, window: Duration) -> Result<Peripheral> {
+async fn find(a: &Adapter, ctl: &super::BleCtl, remembered: &Option<String>, window: Duration) -> Result<Peripheral> {
     a.start_scan(ScanFilter { services: vec![svc()] }).await.map_err(|e| ble_err("scan", e))?;
     let mut events = a.events().await.map_err(|e| ble_err("eventos", e))?;
     let deadline = tokio::time::Instant::now() + window;
-    let mut cands: Vec<(Peripheral, i16)> = Vec::new();
+    let mut cands: Vec<(Peripheral, crate::dongles::Cand)> = Vec::new();
     let mut grace: Option<tokio::time::Instant> = None;
+    let prefs = ctl.prefs();
     loop {
         let until = grace.unwrap_or(deadline).min(deadline);
         let ev = match tokio::time::timeout_at(until, events.next()).await {
@@ -171,7 +178,7 @@ async fn find(a: &Adapter, remembered: &Option<String>, window: Duration) -> Res
             _ => break,
         };
         let id = match ev {
-            CentralEvent::DeviceDiscovered(id) | CentralEvent::DeviceUpdated(id) | CentralEvent::ServicesAdvertisement { id, .. } => id,
+            CentralEvent::DeviceDiscovered(id) | CentralEvent::DeviceUpdated(id) | CentralEvent::ServicesAdvertisement { id, .. } | CentralEvent::ManufacturerDataAdvertisement { id, .. } => id,
             _ => continue,
         };
         let Ok(p) = a.peripheral(&id).await else { continue };
@@ -179,27 +186,41 @@ async fn find(a: &Adapter, remembered: &Option<String>, window: Duration) -> Res
         if !ours(&pr.services) {
             continue;
         }
-        if !cands.iter().any(|(c, _)| c.id() == p.id()) {
-            let is_mem = remembered.as_deref() == Some(p.id().to_string().as_str());
-            cands.push((p, pr.rssi.unwrap_or(-100)));
-            if is_mem {
-                break; // el recordado manda: sin esperas
+        let sys = p.id().to_string();
+        let cand = crate::dongles::Cand { sys: sys.clone(), rssi: pr.rssi.unwrap_or(-100), adv: adv_of(&pr) };
+        match cands.iter_mut().find(|(c, _)| c.id() == p.id()) {
+            // el anuncio cambia (en uso, emparejamiento) y la manufacturer data puede llegar en otro evento
+            Some(c) => c.1 = cand,
+            None => {
+                let is_mem = remembered.as_deref() == Some(sys.as_str());
+                let wanted = prefs.target.is_some() && cand.adv.map(|x| crate::sec::hex(&x.dongle_id)) == prefs.target;
+                cands.push((p, cand));
+                // la manufacturer data va en el scan response: sin ella aún no se sabe si es propio, en uso...
+                if (is_mem || wanted) && cands.last().is_some_and(|c| c.1.adv.is_some()) {
+                    break; // el recordado (o el pedido) manda: sin esperas
+                }
+                // primer candidato: 400 ms de gracia por si aparece el recordado u otro más fuerte
+                grace.get_or_insert(tokio::time::Instant::now() + Duration::from_millis(400));
             }
-            // primer candidato: 400 ms de gracia por si aparece el recordado u otro más fuerte
-            grace.get_or_insert(tokio::time::Instant::now() + Duration::from_millis(400));
         }
     }
     let _ = a.stop_scan().await;
-    let pick = cands
-        .into_iter()
-        .max_by_key(|(p, rssi)| (remembered.as_deref() == Some(p.id().to_string().as_str()), *rssi))
-        .map(|(p, _)| p);
-    // sin el UUID del servicio en el texto: a quien lo lee no le dice nada
-    pick.ok_or_else(|| Error::DeviceNotFound("no aparece ningún RiotKVM por Bluetooth: ¿está enchufado y con luz? Si está conectado a otro equipo, no anuncia".into()))
+    if cands.is_empty() {
+        // sin el UUID del servicio en el texto: a quien lo lee no le dice nada
+        return Err(Error::DeviceNotFound("no aparece ningún RiotKVM por Bluetooth: ¿está enchufado y con luz?".into()));
+    }
+    let list: Vec<crate::dongles::Cand> = cands.iter().map(|c| c.1.clone()).collect();
+    let st = {
+        let mut g = ctl.keyring.lock().unwrap();
+        g.reload(); // otro proceso pudo emparejar u olvidar
+        g.clone()
+    };
+    let i = crate::dongles::choose(&list, &st, &prefs, remembered.as_deref())?;
+    Ok(cands.swap_remove(i).0)
 }
 
 impl GattConnector for NativeConnector {
-    fn connect(&mut self, inbox: Sender<Inbox>, status: &mut dyn FnMut(LinkState)) -> Result<Box<dyn GattLink>> {
+    fn connect(&mut self, inbox: Sender<Inbox>, status: &mut dyn FnMut(LinkState), ctl: &super::BleCtl) -> Result<Box<dyn GattLink>> {
         status(LinkState::Searching);
         let rt = self.rt.clone();
         if self.adapter.is_none() {
@@ -207,7 +228,7 @@ impl GattConnector for NativeConnector {
         }
         let a = self.adapter.clone().unwrap();
         let limit = self.scan_window + OS_MARGIN;
-        let p = rt.block_on(async { tokio::time::timeout(limit, find(&a, &self.remembered, self.scan_window)).await }).unwrap_or_else(|_| Err(no_answer(limit)))?;
+        let p = rt.block_on(async { tokio::time::timeout(limit, find(&a, ctl, &self.remembered, self.scan_window)).await }).unwrap_or_else(|_| Err(no_answer(limit)))?;
         status(LinkState::Connecting);
         let id = p.id().to_string();
         let r: Result<(Characteristic, Characteristic, Vec<tokio::task::JoinHandle<()>>)> = rt.block_on(async {
@@ -250,6 +271,7 @@ impl GattConnector for NativeConnector {
             }
             Ok((cmd, _evt, tasks)) => {
                 remember::save(&id);
+                self.remembered = Some(id.clone());
                 let name = rt.block_on(p.properties()).ok().flatten().and_then(|x| x.local_name).unwrap_or_else(|| ADV_NAME.into());
                 let mtu = (p.mtu() as usize).max(23);
                 #[cfg(windows)]

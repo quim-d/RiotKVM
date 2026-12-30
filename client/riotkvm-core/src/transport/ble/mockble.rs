@@ -8,6 +8,9 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 type Responder = Box<dyn FnMut(&[u8]) -> Vec<Vec<u8>> + Send>;
+type Hook = Box<dyn FnMut() + Send>;
+type CutCheck = Box<dyn FnMut() -> Option<String> + Send>;
+type AdvFn = Box<dyn Fn() -> Option<crate::sec::Adv> + Send>;
 
 #[derive(Default)]
 struct World {
@@ -24,6 +27,12 @@ struct World {
     /// Si está, INFO se genera en cada lectura (el simulador refleja su estado, p. ej. la luz).
     info_fn: Option<Box<dyn Fn() -> Vec<u8> + Send>>,
     responder: Option<Responder>,
+    /// Al abrir cada enlace (el simulador empieza una conexión nueva).
+    on_connect: Option<Hook>,
+    /// Tras cada escritura: ¿ha cortado el dongle la conexión? (bloque que no descifra, liberado...)
+    cut_check: Option<CutCheck>,
+    /// Manufacturer data del anuncio (firmware 1.5.0+); sin ella, firmware antiguo.
+    adv: Option<AdvFn>,
 }
 
 /// Asa para inspeccionar y manejar el dongle simulado.
@@ -56,6 +65,15 @@ impl MockDongle {
     pub fn set_responder(&self, f: impl FnMut(&[u8]) -> Vec<Vec<u8>> + Send + 'static) {
         self.0.lock().unwrap().responder = Some(Box::new(f));
     }
+    pub fn set_on_connect(&self, f: impl FnMut() + Send + 'static) {
+        self.0.lock().unwrap().on_connect = Some(Box::new(f));
+    }
+    pub fn set_cut_check(&self, f: impl FnMut() -> Option<String> + Send + 'static) {
+        self.0.lock().unwrap().cut_check = Some(Box::new(f));
+    }
+    pub fn set_adv_fn(&self, f: impl Fn() -> Option<crate::sec::Adv> + Send + 'static) {
+        self.0.lock().unwrap().adv = Some(Box::new(f));
+    }
     pub fn writes(&self) -> Vec<Vec<u8>> {
         self.0.lock().unwrap().writes.clone()
     }
@@ -86,7 +104,7 @@ impl Default for MockDongle {
 struct MockConnector(Arc<Mutex<World>>);
 
 impl GattConnector for MockConnector {
-    fn connect(&mut self, inbox: Sender<Inbox>, status: &mut dyn FnMut(LinkState)) -> Result<Box<dyn GattLink>> {
+    fn connect(&mut self, inbox: Sender<Inbox>, status: &mut dyn FnMut(LinkState), ctl: &super::BleCtl) -> Result<Box<dyn GattLink>> {
         status(LinkState::Searching);
         {
             let mut w = self.0.lock().unwrap();
@@ -95,6 +113,20 @@ impl GattConnector for MockConnector {
                 drop(w);
                 std::thread::sleep(std::time::Duration::from_millis(5));
                 return Err(Error::DeviceNotFound("el dongle no se ve (simulado)".into()));
+            }
+            // el enlace anterior ya no está: el dongle lo ha soltado (y deja de anunciar «en uso» por él)
+            w.inbox = None;
+            if let Some(f) = w.on_connect.as_mut() {
+                f();
+            }
+            // la misma elección que con el BLE real (solo propios, en uso por otro, emparejar...)
+            let adv = w.adv.as_ref().and_then(|f| f());
+            drop(w);
+            let st = ctl.keyring.lock().unwrap().clone();
+            let cand = crate::dongles::Cand { sys: "mock:00".into(), rssi: -50, adv };
+            if let Err(e) = crate::dongles::choose(&[cand], &st, &ctl.prefs(), None) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                return Err(e);
             }
         }
         status(LinkState::Connecting);
@@ -130,10 +162,14 @@ impl GattLink for MockLink {
             None => vec![],
         };
         let tx = w.inbox.clone();
+        let cut = w.cut_check.as_mut().and_then(|f| f());
         drop(w);
         if let Some(tx) = tx {
             for r in replies {
                 let _ = tx.send(Inbox::Evt(r));
+            }
+            if let Some(why) = cut {
+                let _ = tx.send(Inbox::Lost(format!("el dongle cortó la conexión: {why}")));
             }
         }
         Ok(())
