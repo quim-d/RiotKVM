@@ -92,69 +92,81 @@ static void latRecord(int64_t evUs) {
   lat.n++; lat.sum += d; if ((uint32_t)d > lat.max) lat.max = (uint32_t)d;
 }
 
-static void cmd(char* l, size_t len, int64_t evUs) {
-  char* a = (char*)memchr(l, ' ', len);
-  const char* args = a ? a + 1 : l + len;
-  if (a) *a = 0;
-  const char* c = l;
-  long v[3];
-  auto num = [&](int minn, int maxn, int base = 10) { int n = parseNums(args, v, maxn, base); return (n < minn) ? -1 : n; };
-  kvmhid::Res r;
+// Una funcion por grupo de comandos; cada una devuelve false si `c` no es suyo. `args` apunta tras el primer espacio.
+struct Args {
+  const char* s; long v[3];
+  int num(int minn, int maxn, int base = 10) { int n = parseNums(s, v, maxn, base); return (n < minn) ? -1 : n; }
+};
 
+// HID: teclas y raton (mismas comprobaciones de rango que BLE)
+static bool cmdHid(const char* c, Args& A, int64_t evUs) {
+  kvmhid::Res r;
   if (!strcmp(c, "type")) {
     uint32_t skipped = 0;
-    r = kvmhid::kbdType(args, strlen(args), &skipped);
+    r = kvmhid::kbdType(A.s, strlen(A.s), &skipped);
     if (r != kvmhid::H_OK) reply(kvmhid::resStr(r));
     else if (skipped) replyf("err nonascii skipped=%lu", (unsigned long)skipped);
     else reply("ok");
   } else if (!strcmp(c, "kd") || !strcmp(c, "ku")) {
-    if (num(1, 1, 0) != 1) { reply("err args"); return; }
-    if (!((v[0] >= 1 && v[0] <= 0xA4) || (v[0] >= 0xE0 && v[0] <= 0xE7))) { reply("err range"); return; }
-    r = c[1] == 'd' ? kvmhid::kbdPressRaw((uint8_t)v[0]) : kvmhid::kbdReleaseRaw((uint8_t)v[0]);
+    if (A.num(1, 1, 0) != 1) { reply("err args"); return true; }
+    if (!((A.v[0] >= 1 && A.v[0] <= 0xA4) || (A.v[0] >= 0xE0 && A.v[0] <= 0xE7))) { reply("err range"); return true; }
+    r = c[1] == 'd' ? kvmhid::kbdPressRaw((uint8_t)A.v[0]) : kvmhid::kbdReleaseRaw((uint8_t)A.v[0]);
     reply(kvmhid::resStr(r)); latRecord(evUs);
   } else if (!strcmp(c, "kall")) {
     kvmhid::releaseAllQueued(); reply("ok"); latRecord(evUs);
   } else if (!strcmp(c, "mm")) {
-    int n = num(2, 3); if (n < 0) { reply("err args"); return; }
-    r = kvmhid::mouseRel((int8_t)constrain(v[0], -127L, 127L), (int8_t)constrain(v[1], -127L, 127L), n > 2 ? (int8_t)constrain(v[2], -127L, 127L) : 0);
+    int n = A.num(2, 3); if (n < 0) { reply("err args"); return true; }
+    r = kvmhid::mouseRel((int8_t)constrain(A.v[0], -127L, 127L), (int8_t)constrain(A.v[1], -127L, 127L), n > 2 ? (int8_t)constrain(A.v[2], -127L, 127L) : 0);
     reply(kvmhid::resStr(r)); latRecord(evUs);
   } else if (!strcmp(c, "ma")) {
-    int n = num(2, 3); if (n < 0) { reply("err args"); return; }
-    r = kvmhid::mouseAbs((int16_t)constrain(v[0], 0L, 32767L), (int16_t)constrain(v[1], 0L, 32767L), n > 2 ? (int8_t)constrain(v[2], -127L, 127L) : 0);
+    int n = A.num(2, 3); if (n < 0) { reply("err args"); return true; }
+    r = kvmhid::mouseAbs((int16_t)constrain(A.v[0], 0L, 32767L), (int16_t)constrain(A.v[1], 0L, 32767L), n > 2 ? (int8_t)constrain(A.v[2], -127L, 127L) : 0);
     reply(kvmhid::resStr(r)); latRecord(evUs);
   } else if (!strcmp(c, "mbr") || !strcmp(c, "mba")) {
-    if (num(1, 1) != 1) { reply("err args"); return; }
-    if (v[0] < 0 || v[0] > 0x1F) { reply("err range"); return; }
-    r = c[2] == 'r' ? kvmhid::mouseRelButtons((uint8_t)v[0]) : kvmhid::mouseAbsButtons((uint8_t)v[0]);
+    if (A.num(1, 1) != 1) { reply("err args"); return true; }
+    if (A.v[0] < 0 || A.v[0] > 0x1F) { reply("err range"); return true; }
+    r = c[2] == 'r' ? kvmhid::mouseRelButtons((uint8_t)A.v[0]) : kvmhid::mouseAbsButtons((uint8_t)A.v[0]);
     reply(kvmhid::resStr(r)); latRecord(evUs);
-  } else if (!strcmp(c, "mode")) {
-    char m = *args ? (*args | 0x20) : 0;
-    if (!m) { replyf("mode=%c", kvmmode::letter()); return; }
-    if (m < 'a' || m > 'c' || args[1]) { reply("err range"); return; }
+  } else return false;
+  return true;
+}
+
+// ajustes persistentes: modo USB, luz y nombre
+static bool cmdConfig(const char* c, Args& A) {
+  if (!strcmp(c, "mode")) {
+    char m = *A.s ? (*A.s | 0x20) : 0;
+    if (!m) { replyf("mode=%c", kvmmode::letter()); return true; }
+    if (m < 'a' || m > 'c' || A.s[1]) { reply("err range"); return true; }
     reply("ok"); delay(20); kvmmode::request(m - 'a');   // reinicia y re-enumera con otro PID
   } else if (!strcmp(c, "led")) {   // luz: `led` (consulta) | `led auto` | `led off` | `led RRGGBB [brillo 0..100]`
     char d[16];
-    if (!*args) { ledcfg::describe(d, sizeof d); replyf("led=%s", d); return; }
+    if (!*A.s) { ledcfg::describe(d, sizeof d); replyf("led=%s", d); return true; }
     ledcfg::Cfg cf = ledcfg::get();
-    if (!strcmp(args, "auto")) cf.mode = ledcfg::AUTO;
-    else if (!strcmp(args, "off")) cf.mode = ledcfg::OFF;
+    if (!strcmp(A.s, "auto")) cf.mode = ledcfg::AUTO;
+    else if (!strcmp(A.s, "off")) cf.mode = ledcfg::OFF;
     else {
-      const char* q = args; if (*q == '#') q++;
+      const char* q = A.s; if (*q == '#') q++;
       char hex[7]; size_t k = 0;
       while (k < 6 && isxdigit((unsigned char)q[k])) { hex[k] = q[k]; k++; }
-      if (k != 6 || (q[6] && q[6] != ' ')) { reply("err args"); return; }
+      if (k != 6 || (q[6] && q[6] != ' ')) { reply("err args"); return true; }
       hex[6] = 0; uint32_t rgb = strtoul(hex, nullptr, 16);
       long br = cf.bright;
-      if (q[6]) { int n = parseNums(q + 7, &br, 1); if (n != 1) { reply("err args"); return; } }
-      if (br < 0 || br > 100) { reply("err range"); return; }
+      if (q[6]) { int n = parseNums(q + 7, &br, 1); if (n != 1) { reply("err args"); return true; } }
+      if (br < 0 || br > 100) { reply("err range"); return true; }
       cf = ledcfg::Cfg{ledcfg::FIXED, (uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb, (uint8_t)br};
     }
     reply(ledcfg::set(cf) ? "ok" : "err range");
   } else if (!strcmp(c, "name")) {   // nombre del dongle (BLE y pantalla): `name` (consulta) | `name NUEVO` (1..20 de A-Z a-z 0-9 . _ -)
     char nm[devname::MAX_LEN + 1];
-    if (!*args) { devname::get(nm, sizeof nm); replyf("name=%s", nm); return; }
-    reply(devname::set((const uint8_t*)args, strlen(args)) ? "ok" : "err range");
-  } else if (!strcmp(c, "owners")) {   // una linea por propietario y `owners=N` al final (por cable no hay autenticacion)
+    if (!*A.s) { devname::get(nm, sizeof nm); replyf("name=%s", nm); return true; }
+    reply(devname::set((const uint8_t*)A.s, strlen(A.s)) ? "ok" : "err range");
+  } else return false;
+  return true;
+}
+
+// propietarios por cable (acceso fisico: sin BOOT ni autenticacion)
+static bool cmdOwners(const char* c, Args& A) {
+  if (!strcmp(c, "owners")) {   // una linea por propietario y `owners=N` al final (por cable no hay autenticacion)
     int n = 0;
     for (int s = 0; s < owners::MAX; s++) {
       owners::Owner o; if (!owners::get(s, &o)) continue;
@@ -171,31 +183,37 @@ static void cmd(char* l, size_t len, int64_t evUs) {
       for (size_t i = 0; i < n; i++) { char t[3] = {p[2 * i], p[2 * i + 1], 0}; o[i] = (uint8_t)strtoul(t, nullptr, 16); }
       return true;
     };
-    size_t al = strlen(args);
-    if (al < 16 + 1 + 64 + 2 || !unhex(args, cid, owners::CID_LEN) || !unhex(args + 17, pub, owners::PUB_LEN)) { reply("err args"); return; }
-    const char* nm = args + 17 + 65;
+    size_t al = strlen(A.s);
+    if (al < 16 + 1 + 64 + 2 || !unhex(A.s, cid, owners::CID_LEN) || !unhex(A.s + 17, pub, owners::PUB_LEN)) { reply("err args"); return true; }
+    const char* nm = A.s + 17 + 65;
     owners::PairRes pr = owners::pair(cid, pub, (const uint8_t*)nm, strlen(nm), pubD, false);
-    if (pr == owners::P_FULL) { reply("err full"); return; }
-    if (pr == owners::P_RANGE) { reply("err range"); return; }
-    if (pr != owners::P_OK) { reply("err crypto"); return; }
+    if (pr == owners::P_FULL) { reply("err full"); return true; }
+    if (pr == owners::P_RANGE) { reply("err range"); return true; }
+    if (pr != owners::P_OK) { reply("err crypto"); return true; }
     char hp[2 * owners::PUB_LEN + 1], hi[2 * owners::ID_LEN + 1];
     owners::hex(pubD, owners::PUB_LEN, hp); owners::hex(owners::dongleId(), owners::ID_LEN, hi);
     replyf("pair=%s id=%s", hp, hi);
   } else if (!strcmp(c, "forget")) {   // forget <slot> | forget all
-    if (!strcmp(args, "all")) { owners::forgetAll(); reply("ok"); return; }
-    long sl; if (num(1, 1) != 1) { reply("err args"); return; }
-    sl = v[0];
+    if (!strcmp(A.s, "all")) { owners::forgetAll(); reply("ok"); return true; }
+    long sl; if (A.num(1, 1) != 1) { reply("err args"); return true; }
+    sl = A.v[0];
     reply(owners::forget((int)sl) ? "ok" : "err range");
-  } else if (!strcmp(c, "log")) {
+  } else return false;
+  return true;
+}
+
+// sistema y depuracion: reinicio, estado, diagnosticos
+static bool cmdSystem(const char* c, Args& A) {
+  if (!strcmp(c, "log")) {
     for (uint32_t i = 0; i < logLen; i += 200) { char t[205]; uint32_t k = logLen - i > 200 ? 200 : logLen - i; memcpy(t, logBuf + i, k); t[k] = 0; for (char* q = t; *q; q++) if (*q < 32) *q = 0x7c; reply(t); }
     if (!logLen) reply("(vacio)");
   } else if (!strcmp(c, "heap")) {
     replyf("free=%lu min=%lu maxblock=%lu dma_free=%lu dma_maxblock=%lu", (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned long)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
            (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned long)heap_caps_get_free_size(MALLOC_CAP_DMA), (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
   } else if (!strcmp(c, "coredump")) {   // resumen del ultimo volcado (panic/WDT) guardado en flash; decodificar con addr2line
-    if (esp_core_dump_image_check() != ESP_OK) { reply("none"); return; }
+    if (esp_core_dump_image_check() != ESP_OK) { reply("none"); return true; }
     esp_core_dump_summary_t* sm = (esp_core_dump_summary_t*)malloc(sizeof *sm);
-    if (!sm) { reply("err mem"); return; }
+    if (!sm) { reply("err mem"); return true; }
     if (esp_core_dump_get_summary(sm) == ESP_OK) {
       replyf("task=%s pc=0x%08lx cause=%lu depth=%lu", sm->exc_task, (unsigned long)sm->exc_pc, (unsigned long)sm->ex_info.exc_cause, (unsigned long)sm->exc_bt_info.depth);
       char b[300]; int n = 0;
@@ -204,11 +222,11 @@ static void cmd(char* l, size_t len, int64_t evUs) {
     } else reply("err summary");
     free(sm);
   } else if (!strcmp(c, "ble")) {   // depuracion: "ble start" arranca BLE aunque safe=1
-    if (!strcmp(args, "kick")) { blelink::kick(); reply("ok"); }
-    else if (!strcmp(args, "params")) { char b[300]; blelink::paramDiag(b, sizeof b); reply(b); }
-    else if (!strncmp(args, "slowadv ", 8)) { blelink::setSlowAdv(args[8] == '1'); reply("ok"); }
-    else if (!strncmp(args, "want ", 5)) { long u = 0, mx = 0; sscanf(args + 5, "%ld %ld", &u, &mx); if (!mx) mx = u; if (u >= 6 && mx >= u && mx <= 40) { blelink::setWantItvl((uint16_t)u, (uint16_t)mx); reply("ok"); } else reply("err range"); }
-    else if (!strcmp(args, "start") && !bleStarted) { reply("ok"); bleStarted = true; blelink::begin(loopTask); } else reply("err args");
+    if (!strcmp(A.s, "kick")) { blelink::kick(); reply("ok"); }
+    else if (!strcmp(A.s, "params")) { char b[300]; blelink::paramDiag(b, sizeof b); reply(b); }
+    else if (!strncmp(A.s, "slowadv ", 8)) { blelink::setSlowAdv(A.s[8] == '1'); reply("ok"); }
+    else if (!strncmp(A.s, "want ", 5)) { long u = 0, mx = 0; sscanf(A.s + 5, "%ld %ld", &u, &mx); if (!mx) mx = u; if (u >= 6 && mx >= u && mx <= 40) { blelink::setWantItvl((uint16_t)u, (uint16_t)mx); reply("ok"); } else reply("err range"); }
+    else if (!strcmp(A.s, "start") && !bleStarted) { reply("ok"); bleStarted = true; blelink::begin(loopTask); } else reply("err args");
   } else if (!strcmp(c, "reboot")) {
     kvmhid::releaseAllNow(); reply("ok"); delay(100); crashMagic = 0; esp_restart();
   } else if (!strcmp(c, "bootloader")) {
@@ -230,7 +248,7 @@ static void cmd(char* l, size_t len, int64_t evUs) {
            (unsigned long)ui::firstFrameMs(), (unsigned long)ui::splashMs(), (unsigned long)ui::frameUsMax(),
            cd ? cd[2] | (cd[3] << 8) : 0, cd ? cd[4] : 0);
   } else if (!strcmp(c, "ui")) {   // coste de la UI (lcd-dev): `ui` o `ui reset`
-    if (*args == 'r') { ui::resetStats(); reply("ok"); return; }
+    if (*A.s == 'r') { ui::resetStats(); reply("ok"); return true; }
     char b[300]; ui::report(b, sizeof b); reply(b);
   } else if (!strcmp(c, "cpu")) {  // CPU % por tarea desde la llamada anterior (la primera: media desde el arranque)
     char b[340]; ui::cpu(b, sizeof b); reply(b);
@@ -246,7 +264,7 @@ static void cmd(char* l, size_t len, int64_t evUs) {
     }
     reply(b);
   } else if (!strcmp(c, "stats")) {
-    if (*args == 'r') { kvmhid::resetStats(); sdmsc::resetStats(); blelink::resetStats(); lat = Lat{}; reply("ok"); return; }
+    if (*A.s == 'r') { kvmhid::resetStats(); sdmsc::resetStats(); blelink::resetStats(); lat = Lat{}; reply("ok"); return true; }
     const kvmhid::Stats& h = kvmhid::stats(); const sdmsc::Stats& s = sdmsc::stats();
     replyf("cmd_n=%lu cmd_avg_us=%lu cmd_max_us=%lu snd_n=%lu snd_fail=%lu snd_avg_us=%lu snd_max_us=%lu bootdrop=%lu ble_w=%lu ble_rec=%lu ble_drop=%lu ble_bad=%lu ble_conn=%lu ble_disp=%lu ble_auth=%lu ble_authfail=%lu ble_unauth=%lu ble_badblk=%lu ble_toobig=%lu",
            (unsigned long)lat.n, (unsigned long)(lat.n ? lat.sum / lat.n : 0), (unsigned long)lat.max,
@@ -259,7 +277,15 @@ static void cmd(char* l, size_t len, int64_t evUs) {
     replyf("sd_rd=%lu sd_wr=%lu sd_kb=%lu sd_err=%lu sd_retry=%lu sd_reinit=%lu sd_op_max_us=%lu sd_cb_max_us=%lu",
            (unsigned long)s.reads, (unsigned long)s.writes, (unsigned long)(s.bytes / 1024), (unsigned long)s.errors,
            (unsigned long)s.retries, (unsigned long)s.reinits, (unsigned long)s.opUsMax, (unsigned long)s.cbUsMax);
-  } else reply("err unknown");
+  } else return false;
+  return true;
+}
+
+static void cmd(char* l, size_t len, int64_t evUs) {
+  char* a = (char*)memchr(l, ' ', len);
+  Args A{a ? a + 1 : l + len, {}};
+  if (a) *a = 0;
+  if (!cmdHid(l, A, evUs) && !cmdConfig(l, A) && !cmdOwners(l, A) && !cmdSystem(l, A)) reply("err unknown");
 }
 
 // ---- entrada CDC: linea acumulada en buffer fijo (sin String) ----
