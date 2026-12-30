@@ -1162,11 +1162,6 @@ fn os_desc(o: TargetOs) -> &'static str {
     }
 }
 
-fn vsep(ui: &mut egui::Ui) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 26.0), Sense::hover());
-    ui.painter().rect_filled(r, 0.0, theme::tk().line);
-}
-
 /// Qué enseña la pestaña encima del vídeo.
 struct TabInfo {
     color: Color32,
@@ -1426,9 +1421,7 @@ impl App {
                                 self.set_capture(ctx, on);
                             }
                         }
-                        ui.add_space(2.0);
-                        vsep(ui);
-                        ui.add_space(2.0);
+                        ui.add_space(6.0);
                         ui.spacing_mut().item_spacing.x = 4.0;
                         let r = kit::Btn::ghost(lbl(if k.hacker { "> teclas".to_string() } else { t("nav.keys").to_string() }), self.palette).icon_opt(icon(Icon::Keys)).show(ui);
                         if kit::tip(r, t("nav.keys_t"), t("tip.keys"), &[], "").clicked() {
