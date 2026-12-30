@@ -132,12 +132,26 @@ struct Cam {
     desc: String,
 }
 
+extern "C" {
+    fn dispatch_sync_f(queue: *mut std::ffi::c_void, ctx: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
+}
+extern "C" fn noop(_: *mut std::ffi::c_void) {}
+
 impl Drop for Cam {
     fn drop(&mut self) {
         // un fallo al cerrar no debe propagarse
         let (s, i, o) = (self.session, self.input, self.output);
+        let q = self._cb.queue().0 as *mut std::ffi::c_void;
         let _ = guard("cerrar captura", || unsafe {
+            // primero se desconecta el delegado y se para; luego se espera a que la cola del delegado vacíe los cuadros
+            // ya encolados. Sin esto, un cuadro en vuelo llamaba al delegado YA liberado (EXC_BAD_ACCESS al cambiar la
+            // resolución o reabrir la capturadora)
+            let nil: *mut Object = std::ptr::null_mut();
+            let _: () = msg_send![o, setSampleBufferDelegate: nil queue: nil];
             let _: () = msg_send![s, stopRunning];
+            if !q.is_null() {
+                dispatch_sync_f(q, std::ptr::null_mut(), noop);
+            }
             let _: () = msg_send![s, removeOutput: o];
             let _: () = msg_send![s, removeInput: i];
         });
