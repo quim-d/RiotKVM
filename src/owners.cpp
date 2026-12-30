@@ -33,8 +33,9 @@ void save(int s) {
   }
   p.end();
 }
-void wipe(void* p, size_t n) { volatile uint8_t* v = (volatile uint8_t*)p; while (n--) *v++ = 0; }
 }  // namespace
+
+void wipe(void* p, size_t n) { volatile uint8_t* v = (volatile uint8_t*)p; while (n--) *v++ = 0; }
 
 void hex(const uint8_t* b, size_t n, char* out) {
   static const char H[] = "0123456789abcdef";

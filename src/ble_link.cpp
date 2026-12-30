@@ -224,6 +224,7 @@ void sendOwners() {
       memcpy(b + 3, m + off, k);
       notifyRaw(b, 3 + k);
     }
+    owners::wipe(&o, sizeof o);   // la copia lleva la clave K
   }
 }
 
@@ -381,7 +382,7 @@ bool onAuth(int i, const uint8_t* p, uint8_t len) {
     fail = !authMac(o.key, "rk-auth-d", c, md) || !owners::hkdf(o.key, owners::KEY_LEN, salt, 32, "riotkvm session v1", keys, 32) ||
            !owners::ccmKey(keys, &c.kcd) || !owners::ccmKey(keys + 16, &c.kdc);
   }
-  memset(keys, 0, sizeof keys); memset(&o, 0, sizeof o);
+  owners::wipe(keys, sizeof keys); owners::wipe(&o, sizeof o); owners::wipe(salt, sizeof salt);   // memset aqui lo quitaria el optimizador
   if (fail) {   // el reto es de un solo uso: hace falta otro HELLO
     freeKeys(c); c.st = S_NEW; memset(c.nd, 0, sizeof c.nd); st.authFails++;
     sendErrTo(i, OP_AUTH, E_AUTH); sendNeedAuth(i); return false;
@@ -677,7 +678,10 @@ void service() {
     }
     if (c.gen != c.seen) continue;
     if (c.st != S_AUTH && (int32_t)(now - c.deadline) >= 0) kill(i);   // 5 s sin autenticarse
-    if (c.st == S_AUTH && ownChanged && owners::find(c.cid) < 0) kill(i);   // su propietario se ha borrado
+    if (c.st == S_AUTH && ownChanged && owners::find(c.cid) < 0) {   // su propietario se ha borrado: cortar y no ejecutar
+      kill(i); freeKeys(c); c.st = S_DEAD;                              // nada mas de esa sesion (lo que quede en cola)
+      if (authL == i) { authL = -1; cur = NONE; kvmhid::releaseAllQueued(); }
+    }
     if (c.subNew) { c.subNew = false; if (c.st == S_AUTH) stateForce = true; else if (c.st != S_DEAD) sendNeedAuth(i); }
   }
   if (authL >= 0 && L[authL].st != S_AUTH) authL = -1;

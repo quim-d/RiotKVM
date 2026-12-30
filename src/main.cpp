@@ -160,6 +160,7 @@ static void cmd(char* l, size_t len, int64_t evUs) {
       owners::Owner o; if (!owners::get(s, &o)) continue;
       char h[2 * owners::CID_LEN + 1]; owners::hex(o.cid, owners::CID_LEN, h);
       replyf("slot=%d id=%s name=%s", s, h, o.name); n++;
+      owners::wipe(&o, sizeof o);   // la copia lleva la clave K
     }
     replyf("owners=%d", n);
   } else if (!strcmp(c, "pair")) {     // pair <client_id hex16> <pub_c hex64> <nombre>: empareja sin BOOT (el cable es acceso fisico)

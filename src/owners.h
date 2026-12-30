@@ -48,6 +48,7 @@ int notice(char* name, size_t n);            // aviso reciente para la pantalla:
 bool hmac(const uint8_t* key, size_t klen, const uint8_t* const* part, const size_t* plen, int n, uint8_t out[32]);
 bool hkdf(const uint8_t* ikm, size_t ikmLen, const uint8_t* salt, size_t saltLen, const char* info, uint8_t* out, size_t outLen);
 bool ctEqual(const uint8_t* a, const uint8_t* b, size_t n);   // comparacion en tiempo constante
+void wipe(void* p, size_t n);                // borra secretos (volatile: el compilador no puede quitarlo como un memset)
 // AES-128-CCM, tag de 8 B, nonce = dir || contador u64 LE || 0 x 4, sin AAD
 bool ccmKey(const uint8_t k[16], psa_key_id_t* id);
 void ccmFree(psa_key_id_t* id);
