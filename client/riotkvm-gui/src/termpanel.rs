@@ -357,6 +357,15 @@ pub fn palette() -> Palette {
             cursor: g,
             sel: c(20, 70, 30),
         }
+    } else if theme::current() == theme::Theme::Claro {
+        Palette {
+            // tema claro: fondo blanco como los paneles, tinta y acentos de la GUI; ANSI oscurecidos para leerse sobre blanco
+            ansi: [c(28, 33, 43), c(200, 40, 52), c(22, 135, 80), c(150, 105, 0), k.accent, c(125, 70, 210), c(0, 128, 150), c(110, 118, 132), c(88, 98, 118), c(225, 60, 72), c(30, 160, 100), c(180, 130, 0), c(60, 120, 230), c(150, 100, 235), c(0, 150, 175), c(28, 33, 43)],
+            bg: k.surface,
+            fg: k.ink,
+            cursor: k.accent,
+            sel: k.ghost_on,
+        }
     } else {
         Palette {
             // la misma familia que el tema oscuro: pizarra azulada, acentos limpios, sin marrones ni naranjas
