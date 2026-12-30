@@ -65,6 +65,8 @@ pub struct Terminal {
     pub exited: Option<String>,
     pub title: String,
     selecting: bool,
+    /// Líneas de rueda acumuladas (el desplazamiento suave llega en fracciones).
+    wheel_acc: f32,
 }
 
 /// Tamaño de letra del terminal: por defecto y límites del zoom (⌘+ / ⌘− / ⌘0).
@@ -99,7 +101,7 @@ impl Terminal {
         let el = EventLoop::new(term.clone(), proxy, pty, true, false)?;
         let notifier = Notifier(el.channel());
         el.spawn();
-        Ok(Terminal { term, notifier, events, cols, rows, cell: Vec2::new(8.0, 16.0), exited: None, title: String::new(), selecting: false })
+        Ok(Terminal { term, notifier, events, cols, rows, cell: Vec2::new(8.0, 16.0), exited: None, title: String::new(), selecting: false, wheel_acc: 0.0 })
     }
 
     pub fn write(&self, bytes: impl Into<Vec<u8>>) {
@@ -207,24 +209,38 @@ impl Terminal {
             self.keyboard(ui);
         }
 
-        // ratón: rueda = historial (o flechas en pantallas alternativas como less/vim); arrastrar = seleccionar
+        // rueda: si el programa pidió el ratón (Claude Code, htop, vim con mouse=a) se le envía como rueda; si no, en
+        // pantallas alternativas con «alternate scroll» (less) flechas; en la normal, historial
         let offset = self.term.lock().grid().display_offset();
         if resp.hovered() {
-            let dy = ui.input(|i| i.smooth_scroll_delta.y);
-            if dy.abs() > 0.5 {
-                let lines = (dy / self.cell.y).round() as i32;
-                if lines != 0 {
-                    let mut t = self.term.lock();
-                    let m = *t.mode();
-                    if m.contains(TermMode::ALT_SCREEN) && m.contains(TermMode::ALTERNATE_SCROLL) {
-                        drop(t);
-                        let seq = if lines > 0 { "\x1bOA" } else { "\x1bOB" };
-                        self.write(seq.repeat(lines.unsigned_abs() as usize));
+            self.wheel_acc += ui.input(|i| i.smooth_scroll_delta.y) / self.cell.y;
+            let lines = self.wheel_acc.trunc() as i32;
+            if lines != 0 {
+                self.wheel_acc -= lines as f32;
+                let mut t = self.term.lock();
+                let m = *t.mode();
+                if m.intersects(TermMode::MOUSE_MODE) {
+                    drop(t);
+                    let at = ui.input(|i| i.pointer.hover_pos()).unwrap_or(inner.min) - inner.min;
+                    let col = ((at.x / self.cell.x).max(0.0) as usize).min(self.cols.saturating_sub(1)) + 1;
+                    let row = ((at.y / self.cell.y).max(0.0) as usize).min(self.rows.saturating_sub(1)) + 1;
+                    let btn = if lines > 0 { 64u8 } else { 65 };
+                    let one: Vec<u8> = if m.contains(TermMode::SGR_MOUSE) {
+                        format!("\x1b[<{btn};{col};{row}M").into_bytes()
                     } else {
-                        t.scroll_display(Scroll::Delta(lines));
-                    }
+                        vec![0x1b, b'[', b'M', 32 + btn, (32 + col.min(223)) as u8, (32 + row.min(223)) as u8]
+                    };
+                    self.write(one.repeat(lines.unsigned_abs() as usize));
+                } else if m.contains(TermMode::ALT_SCREEN) && m.contains(TermMode::ALTERNATE_SCROLL) {
+                    drop(t);
+                    let seq = if lines > 0 { "\x1bOA" } else { "\x1bOB" };
+                    self.write(seq.repeat(lines.unsigned_abs() as usize));
+                } else {
+                    t.scroll_display(Scroll::Delta(lines));
                 }
             }
+        } else {
+            self.wheel_acc = 0.0;
         }
         if let Some(pos) = resp.interact_pointer_pos() {
             let (p, side) = self.point_at(inner, pos, offset);
@@ -256,6 +272,8 @@ impl Terminal {
 
     #[allow(clippy::too_many_arguments)]
     fn paint(&self, ui: &egui::Ui, rect: Rect, inner: Rect, pal: &Palette, font: &egui::FontId, bold: &egui::FontId, focused: bool, ring: Color32) {
+        // contraste mínimo solo con fondo claro (en oscuro los colores de los programas ya están pensados para él)
+        let light = pal.bg.r() as u32 + pal.bg.g() as u32 + pal.bg.b() as u32 > 384;
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 6.0, pal.bg);
         let t = self.term.lock();
@@ -302,7 +320,7 @@ impl Terminal {
             if sel.map(|s| s.contains(cell.point)).unwrap_or(false) {
                 bg = pal.sel;
             }
-            let fg = min_contrast(fg, bg);
+            let fg = if light { min_contrast(fg, bg) } else { fg };
             let c = if cell.flags.contains(Flags::HIDDEN) { ' ' } else { cell.c };
             let style = cell.flags & (Flags::BOLD | Flags::ITALIC | Flags::ALL_UNDERLINES | Flags::STRIKEOUT);
             match runs.last_mut() {
