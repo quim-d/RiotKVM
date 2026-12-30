@@ -23,7 +23,10 @@ aes = "0.8"
 ccm = { version = "0.5", default-features = false, features = ["alloc"] }
 getrandom = "0.3"
 
+# lto "fat" y strip: binarios más pequeños (ver el informe de la revisión). opt-level 3, no "s": la ruta de entrada
+# (hook, sesión, hilo BLE) va antes que unos KB. panic = "abort" NO: el MCP y el vídeo aíslan pánicos con catch_unwind.
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 opt-level = 3
+strip = true
