@@ -132,7 +132,11 @@ fn pair_cdc(app: &mut App, port: Option<&str>, ctl: &BleCtl) -> Result<i32> {
     let (Some(pub_d), Some(id)) = (field("pair=").and_then(|h| sec::unhex(&h)).and_then(|v| <[u8; 32]>::try_from(v).ok()), field("id=").and_then(|h| sec::parse_id(&h))) else {
         return Err(Error::Device(format!("respuesta inesperada del dongle a pair: {reply:?} (¿firmware anterior a 1.5.0?)")));
     };
-    let k = sec::owner_key(&sec::x25519(&private, &pub_d), &id, &cid);
+    let shared = sec::x25519(&private, &pub_d);
+    if !sec::contributory(&shared) {
+        return Err(Error::Device(sec::MSG_IMPOSTOR.into()));
+    }
+    let k = sec::owner_key(&shared, &id, &cid);
     ctl.keyring.lock().unwrap().add(&id, riotkvm_core::name::DEFAULT, &k, None)?;
     finish(app, ctl, Ok(sec::hex(&id)))
 }

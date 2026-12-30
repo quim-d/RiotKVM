@@ -489,7 +489,7 @@ pub mod sim {
     }
 
     /// Una conexión BLE con el dongle simulado.
-    #[derive(Debug, Clone, Default)]
+    #[derive(Debug, Default)]
     pub struct SimConn {
         hello: sec::Chunks,
         pair: sec::Chunks,
@@ -499,6 +499,13 @@ pub mod sim {
         pub authed: bool,
         tx: Option<sec::Cipher>,
         rx: Option<sec::Cipher>,
+    }
+
+    /// Copia para inspeccionar el estado (`Sim::state`): sin las claves de sesión, que no se duplican (mismo nonce).
+    impl Clone for SimConn {
+        fn clone(&self) -> SimConn {
+            SimConn { hello: self.hello.clone(), pair: self.pair.clone(), client_id: self.client_id, nonce_c: self.nonce_c, nonce_d: self.nonce_d, authed: self.authed, tx: None, rx: None }
+        }
     }
 
     #[derive(Clone)]

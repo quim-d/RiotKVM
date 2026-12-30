@@ -90,6 +90,12 @@ pub fn public_key(private: &[u8; 32]) -> [u8; 32] {
     x25519_dalek::PublicKey::from(&s).to_bytes()
 }
 
+/// ¿Secreto X25519 válido? Uno nulo sale de una clave pública de orden bajo: no lo conoce solo el otro extremo (el
+/// firmware rechaza lo mismo al emparejar).
+pub fn contributory(shared: &[u8; 32]) -> bool {
+    !ct_eq(shared, &[0u8; 32])
+}
+
 /// Secreto compartido X25519.
 pub fn x25519(private: &[u8; 32], other_pub: &[u8; 32]) -> [u8; 32] {
     let s = x25519_dalek::StaticSecret::from(*private);
@@ -155,8 +161,8 @@ pub fn nonce(dir: Dir, ctr: u64) -> [u8; 13] {
     n
 }
 
-/// Un sentido de la sesión cifrada: clave y contador implícito (empieza en 0 y sube 1 por bloque).
-#[derive(Clone)]
+/// Un sentido de la sesión cifrada: clave y contador implícito (empieza en 0 y sube 1 por bloque). Sin `Clone` a
+/// propósito: dos copias cifrarían con el mismo nonce.
 pub struct Cipher {
     aead: Ccm,
     dir: Dir,
@@ -377,7 +383,11 @@ impl Handshake {
                     }
                     if rx.data().len() >= 32 {
                         let pub_d: [u8; 32] = rx.data()[..32].try_into().unwrap();
-                        let k = owner_key(&x25519(private, &pub_d), &self.dongle_id, &self.client_id);
+                        let shared = x25519(private, &pub_d);
+                        if !contributory(&shared) {
+                            return Err(Error::Device(MSG_IMPOSTOR.into()));
+                        }
+                        let k = owner_key(&shared, &self.dongle_id, &self.client_id);
                         self.key = Some(k);
                         self.paired = Some(k);
                         self.phase = Phase::Challenge { rx: Chunks::default() };
@@ -655,5 +665,16 @@ mod tests {
         assert_eq!(Owner::parse(&p), Some(o));
         assert_eq!(host_name(Some("un-nombre-larguísimo-de-equipo-de-pruebas")).len(), 24);
         assert_eq!(host_name(Some("mac.local")), "mac");
+    }
+
+    #[test]
+    fn emparejar_rechaza_clave_de_orden_bajo() {
+        let (mut h, _) = Handshake::start_with(CID, CID, None, Some("equipo"), PRIV_C, NONCE_C).unwrap();
+        // pub_d = 0 (punto de orden bajo): el secreto X25519 sale nulo y no se acepta como clave de propietario
+        let mut r = Ok(Step::Wait);
+        for rec in chunked(PAIR_OK, &[0u8; 32]) {
+            r = h.on_evt(&rec);
+        }
+        assert!(matches!(r, Err(Error::Device(m)) if m == MSG_IMPOSTOR));
     }
 }
