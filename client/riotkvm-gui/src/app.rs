@@ -1358,12 +1358,13 @@ impl App {
                     let mid = full.center().x;
                     let cx = (mid - off).max(left_end + 16.0).min((full.max.x - rw - 16.0 - cw).max(left_end + 16.0));
                     let center = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(cx, full.min.y), Pos2::new(full.max.x, full.max.y))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.spacing_mut().item_spacing.x = if compact { 6.0 } else { 8.0 };
                         // ratón y sistema del servidor: siempre a la vista (RiotKVM aún no es robusto), pero compactos y
                         // secundarios: Capturar es lo único que destaca en la barra
                         let eff = if self.mode == MouseMode::Absolute { "abs" } else { "rel" };
                         let items = [
-                            kit::Seg { mark: kit::Mark::Icon(Icon::Mouse), label: t("m.auto").to_string(), sub: (self.mouse_pref == MousePref::Auto).then(|| eff.to_string()) },
+                            // con poco ancho, solo iconos (así Capturar cabe en el centro)
+                            kit::Seg { mark: kit::Mark::Icon(Icon::Mouse), label: if compact { String::new() } else { t("m.auto").to_string() }, sub: (self.mouse_pref == MousePref::Auto && !compact).then(|| eff.to_string()) },
                             kit::Seg { mark: kit::Mark::Icon(Icon::Abs), label: String::new(), sub: None },
                             kit::Seg { mark: kit::Mark::Icon(Icon::Rel), label: String::new(), sub: None },
                         ];
@@ -1396,18 +1397,21 @@ impl App {
 
                         // Capturar / Soltar / Tomar control
                         let agent = matches!(turn, Some(crate::share::Turn::Agent { .. }));
+                        // mismo ancho en todos sus estados (sin las teclas del atajo: están en la explicación y en la
+                        // pestaña del vídeo), para que no se mueva el centro al capturar
+                        let cap_w = if k.hacker { 150.0 } else { 128.0 };
                         let cap_x0 = ui.cursor().min.x;
                         let r = if agent {
-                            let r = kit::Btn::new(t("b.take")).kind(kit::Kind::Fill(k.agent, k.on_agent)).icon(Icon::Hand).min_width(118.0).show(ui);
+                            let r = kit::Btn::new(t("b.take")).kind(kit::Kind::Fill(k.agent, k.on_agent)).icon(Icon::Hand).min_width(cap_w).show(ui);
                             kit::tip(r, t("tip.take_t"), t("tip.take_d"), STOP_KEYS, t("tip.stop_note"))
                         } else if self.captured {
-                            let r = kit::Btn::new(t("b.release")).kind(kit::Kind::Fill(k.cap, k.on_cap)).icon(Icon::Release).keys(ESC_KEYS).min_width(118.0).show(ui);
+                            let r = kit::Btn::new(t("b.release")).kind(kit::Kind::Fill(k.cap, k.on_cap)).icon(Icon::Release).min_width(cap_w).show(ui);
                             kit::tip(r, t("tip.release_t"), t("tip.release_d"), ESC_KEYS, t("tip.shortcut"))
                         } else if !self.linked() {
-                            let r = kit::Btn::new(t("b.nolink")).icon(Icon::Broken).enabled(false).min_width(118.0).show(ui);
+                            let r = kit::Btn::new(t("b.nolink")).icon(Icon::Broken).enabled(false).min_width(cap_w).show(ui);
                             kit::tip(r, t("tip.nolink_t"), t("tip.nolink_d"), &[], "")
                         } else {
-                            let r = kit::Btn::primary(t("b.capture")).icon(Icon::Capture).min_width(118.0).show(ui);
+                            let r = kit::Btn::primary(t("b.capture")).icon(Icon::Capture).min_width(cap_w).show(ui);
                             kit::tip(r, t("tip.capture_t"), t("tip.capture_d"), ESC_KEYS, t("tip.esc_note"))
                         };
                         cap_mid = (cap_x0 + r.rect.max.x) / 2.0;

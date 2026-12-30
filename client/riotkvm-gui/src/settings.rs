@@ -106,11 +106,12 @@ enum Tab {
 }
 
 /// Muestras rápidas de color: la paleta de docs/DESIGN.md (nombre = clave de `i18n`).
-const SWATCHES: [(egui::Color32, &str); 7] = [
+const SWATCHES: [(egui::Color32, &str); 8] = [
     (egui::Color32::from_rgb(0x00, 0xFF, 0x00), "c.green"),
     (egui::Color32::from_rgb(0xFF, 0x00, 0x00), "c.red"),
     (egui::Color32::from_rgb(0xFF, 0x80, 0x00), "c.orange"),
     (egui::Color32::from_rgb(0x00, 0x00, 0xFF), "c.blue"),
+    (egui::Color32::from_rgb(0x00, 0xC8, 0xFF), "c.cyan"),
     (egui::Color32::from_rgb(0x80, 0x00, 0xFF), "c.purple"),
     (egui::Color32::from_rgb(0xFF, 0xFF, 0x00), "c.yellow"),
     (egui::Color32::from_rgb(0xFF, 0xFF, 0xFF), "c.white"),
@@ -384,37 +385,95 @@ impl Settings {
 
 impl Settings {
     fn light_tab(&mut self, ui: &mut egui::Ui) -> Option<Change> {
+        let k = theme::tk();
         let l = &mut self.light;
         let before = l.led;
+        // vista previa: el dongle con su luz tal como queda (color, brillo y halo)
+        light_preview(ui, l.led);
+        ui.add_space(8.0);
         let is_color = matches!(l.led, Led::Color { .. });
-        ui.horizontal(|ui| {
-            if ui.selectable_label(l.led == Led::Auto, t("s.auto")).on_hover_text(t("s.auto_tip")).clicked() {
-                l.led = Led::Auto;
+        let opts: [(bool, &str, &str, Led); 3] = [
+            (l.led == Led::Auto, "s.auto", "s.auto_d", Led::Auto),
+            (is_color, "s.color", "s.color_d", Led::Color { rgb: l.rgb, bright: l.bright }),
+            (l.led == Led::Off, "s.off", "s.off_d", Led::Off),
+        ];
+        for (on, title, desc, led) in opts {
+            if kit::option_card(ui, on, k.accent, t(title), t(desc), |ui| {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                match led {
+                    Led::Auto => {
+                        // tres puntos: los colores de los modos
+                        for (n, c) in tk_modes().into_iter().enumerate() {
+                            ui.painter().circle_filled(r.center() + egui::vec2(-5.5 + 5.5 * n as f32, 0.0), 2.6, c);
+                        }
+                    }
+                    Led::Off => {
+                        ui.painter().circle_stroke(r.center(), 6.0, egui::Stroke::new(1.5, k.dim));
+                    }
+                    Led::Color { .. } => {
+                        ui.painter().circle_filled(r.center(), 6.5, egui::Color32::from_rgb(l.rgb[0], l.rgb[1], l.rgb[2]));
+                    }
+                }
+            })
+            .clicked()
+                && !on
+            {
+                l.led = led;
             }
-            if ui.selectable_label(is_color, t("s.color")).clicked() && !is_color {
-                l.led = Led::Color { rgb: l.rgb, bright: l.bright };
-            }
-            if ui.selectable_label(l.led == Led::Off, t("s.off")).clicked() {
-                l.led = Led::Off;
-            }
-        });
-        // se decide DESPUÉS de los botones: si el usuario acaba de elegir Automático o Apagado, no se vuelve a Color
+        }
+        // se decide DESPUÉS de las tarjetas: si se acaba de elegir Automática o Apagada, no se vuelve a Color
         if matches!(l.led, Led::Color { .. }) {
-            ui.add_space(8.0);
+            ui.add_space(10.0);
+            kit::section(ui, t("s.color_t"));
             ui.horizontal(|ui| {
-                ui.color_edit_button_srgb(&mut l.rgb);
-                ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.x = 8.0;
                 for (c, name) in SWATCHES {
-                    let b = egui::Button::new("").fill(c).min_size(egui::vec2(18.0, 18.0)).selected(l.rgb == [c.r(), c.g(), c.b()]);
-                    if ui.add(b).on_hover_text(t(name)).clicked() {
+                    let on = l.rgb == [c.r(), c.g(), c.b()];
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                    let p = ui.painter();
+                    p.circle_filled(r.center(), 10.0, c);
+                    p.circle_stroke(r.center(), 10.0, egui::Stroke::new(1.0, k.line));
+                    if on {
+                        p.circle_stroke(r.center(), 12.5, egui::Stroke::new(2.0, k.accent));
+                    } else if resp.hovered() {
+                        p.circle_stroke(r.center(), 12.5, egui::Stroke::new(1.0, k.line_strong));
+                    }
+                    if resp.on_hover_text(t(name)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         l.rgb = [c.r(), c.g(), c.b()];
                     }
                 }
+                // «+»: cualquier otro color
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                let custom = !SWATCHES.iter().any(|(c, _)| l.rgb == [c.r(), c.g(), c.b()]);
+                let p = ui.painter();
+                if custom {
+                    p.circle_filled(r.center(), 10.0, egui::Color32::from_rgb(l.rgb[0], l.rgb[1], l.rgb[2]));
+                    p.circle_stroke(r.center(), 12.5, egui::Stroke::new(2.0, k.accent));
+                } else {
+                    p.circle_stroke(r.center(), 10.0, egui::Stroke::new(1.2, if resp.hovered() { k.ink } else { k.dim }));
+                    p.line_segment([r.center() - egui::vec2(4.0, 0.0), r.center() + egui::vec2(4.0, 0.0)], egui::Stroke::new(1.5, k.dim));
+                    p.line_segment([r.center() - egui::vec2(0.0, 4.0), r.center() + egui::vec2(0.0, 4.0)], egui::Stroke::new(1.5, k.dim));
+                }
+                let resp = resp.on_hover_text(t("s.color_more")).on_hover_cursor(egui::CursorIcon::PointingHand);
+                egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                    let mut c = egui::Color32::from_rgb(l.rgb[0], l.rgb[1], l.rgb[2]);
+                    if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
+                        l.rgb = [c.r(), c.g(), c.b()];
+                    }
+                });
             });
-            ui.add_space(4.0);
+            let name = SWATCHES.iter().find(|(c, _)| l.rgb == [c.r(), c.g(), c.b()]).map(|(_, n)| t(n)).unwrap_or(t("s.color_custom"));
+            ui.label(egui::RichText::new(format!("{} · #{:02X}{:02X}{:02X}", theme::first_upper(name), l.rgb[0], l.rgb[1], l.rgb[2])).font(theme::bold(12.5)).color(k.ink));
+            ui.add_space(10.0);
+            kit::section(ui, t("s.bright"));
             ui.horizontal(|ui| {
-                ui.label(t("s.bright"));
-                ui.add(egui::Slider::new(&mut l.bright, 0..=100).suffix(" %"));
+                let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                ui.painter().circle_stroke(r.center(), 3.5, egui::Stroke::new(1.3, k.dim));
+                ui.spacing_mut().slider_width = (ui.available_width() - 80.0).max(80.0);
+                ui.add(egui::Slider::new(&mut l.bright, 0..=100).show_value(false).trailing_fill(true));
+                let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                ui.painter().circle_stroke(r.center(), 7.0, egui::Stroke::new(1.5, k.dim));
+                ui.label(egui::RichText::new(format!("{} %", l.bright)).font(theme::bold(12.5)).color(k.ink));
             });
             l.led = Led::Color { rgb: l.rgb, bright: l.bright };
         }
@@ -430,6 +489,47 @@ impl Settings {
         dlog!("luz -> {led}");
         Some(Change::Led(led))
     }
+}
+
+fn tk_modes() -> [egui::Color32; 3] {
+    theme::tk().modes
+}
+
+/// El dongle dibujado, con la luz como queda: color y brillo con su halo; en automática, los colores de los modos.
+fn light_preview(ui: &mut egui::Ui, led: Led) {
+    let k = theme::tk();
+    let w = ui.available_width().min(420.0);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(w, 112.0), egui::Sense::hover());
+    let p = ui.painter();
+    let cr = egui::CornerRadius::same(if k.hacker { 0 } else { 10 });
+    p.rect_filled(r, cr, k.bg);
+    p.rect_stroke(r, cr, egui::Stroke::new(1.0, k.line), egui::StrokeKind::Inside);
+    let c = r.center() - egui::vec2(0.0, 10.0);
+    let body = egui::Rect::from_center_size(c + egui::vec2(14.0, 0.0), egui::vec2(170.0, 34.0));
+    let plug = egui::Rect::from_min_size(egui::pos2(body.min.x - 26.0, c.y - 10.0), egui::vec2(26.0, 20.0));
+    p.rect_filled(plug, egui::CornerRadius::same(2), egui::Color32::from_rgb(0xB8, 0xBE, 0xC6));
+    p.rect_filled(body, egui::CornerRadius::same(6), egui::Color32::from_rgb(0x2A, 0x2F, 0x38));
+    let lcd = egui::Rect::from_min_size(body.min + egui::vec2(28.0, 7.0), egui::vec2(82.0, 20.0));
+    p.rect_filled(lcd, egui::CornerRadius::same(2), egui::Color32::from_rgb(0x0C, 0x0E, 0x12));
+    p.text(lcd.center(), egui::Align2::CENTER_CENTER, "RiotKVM", theme::bold(9.5), theme::VERDE);
+    let dot = egui::pos2(body.max.x - 20.0, c.y);
+    let (col, a) = match led {
+        Led::Off => (egui::Color32::from_rgb(0x50, 0x56, 0x60), 0.0),
+        Led::Auto => (k.modes[2], 0.7),
+        Led::Color { rgb, bright } => (egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]), 0.25 + 0.75 * bright as f32 / 100.0),
+    };
+    if a > 0.0 {
+        for n in (1..=8).rev() {
+            p.circle_filled(dot, 4.0 + n as f32 * 3.6, col.gamma_multiply(a * 0.05));
+        }
+    }
+    p.circle_filled(dot, 5.0, if a > 0.0 { theme::over(egui::Color32::from_rgb(0x2A, 0x2F, 0x38), col.gamma_multiply(0.55 + 0.45 * a)) } else { col });
+    let note = match led {
+        Led::Auto => t("s.prev_auto"),
+        Led::Off => t("s.prev_off"),
+        Led::Color { .. } => t("s.prev_color"),
+    };
+    p.text(egui::pos2(r.center().x, r.max.y - 16.0), egui::Align2::CENTER_CENTER, note, egui::FontId::proportional(11.5), k.dim);
 }
 
 /// Tema de la ventana: hacker (el del LCD), claro u oscuro. Se aplica al momento y se guarda.
