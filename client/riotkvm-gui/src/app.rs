@@ -203,6 +203,8 @@ pub struct App {
     black_since: Option<Instant>,
     /// Alto de la pestaña del vídeo en el último fotograma (para ceñir pestaña y marco a la imagen).
     tab_h: f32,
+    /// Modo del dongle pendiente de confirmar (A, B o C).
+    mode_ask: Option<char>,
     /// Ancho de las zonas central y derecha de la barra superior en el último fotograma (para centrar la central).
     bar_w: (f32, f32),
     mode: MouseMode,
@@ -333,6 +335,7 @@ impl App {
             area_seen: (None, Instant::now()),
             black_since: None,
             tab_h: 30.0,
+            mode_ask: None,
             bar_w: (330.0, 520.0),
             mode,
             captured: false,
@@ -399,13 +402,15 @@ impl App {
             app.note(e, true);
         }
         app.refresh_devices();
-        // (pruebas/capturas) RIOTKVM_GUI_OPEN=keys|paste|video|agent|terminal abre la paleta o ese panel al arrancar
+        // (pruebas/capturas) RIOTKVM_GUI_OPEN=keys|paste|video|agent|terminal|mode abre la paleta o ese panel al arrancar
         match riotkvm_core::config::env("GUI_OPEN").as_deref() {
             Some("keys") => app.palette = true,
             Some("paste") => app.drawer = Some(Drawer::Paste),
             Some("video") => app.drawer = Some(Drawer::Video),
             Some("agent") => app.drawer = Some(Drawer::Agent),
             Some("terminal") => app.drawer = Some(Drawer::Terminal),
+            // confirmación del cambio de modo (a solo SD), para ver el diálogo
+            Some("mode") => app.mode_ask = Some('A'),
             _ => {}
         }
         hook::set_paste_chord(app.opts.paste_chord);
@@ -1021,6 +1026,7 @@ impl eframe::App for App {
             self.keys_palette(&ctx, &mut action);
         }
         self.confirm_paste(&ctx, &mut action);
+        self.confirm_mode(&ctx);
         if self.paste != paste_before {
             self.paste.save();
         }
@@ -1288,11 +1294,36 @@ impl App {
                         }
                     }
                     // el mismo texto en los tres temas (antes hacker decía «C · FULL»)
+                    // el mismo nombre que en su menú: Full, Solo HID, Solo SD
                     let mode_label = match mode_letter.as_deref() {
-                        Some(_) => tf!("top.mode", title_case(mode_name)),
+                        Some("A") => t("md.a_t").to_string(),
+                        Some("B") => t("md.b_t").to_string(),
+                        Some(_) => t("md.c_t").to_string(),
                         None => t("top.mode_none").to_string(),
                     };
-                    kit::tip(kit::chip(ui, &mode_label, mode_col), t("tip.mode_t"), t("tip.mode_d"), &[], "");
+                    let _ = mode_name;
+                    // el chip del modo abre el menú para cambiarlo (Full, solo HID, solo SD); pide confirmación porque el
+                    // dongle se reinicia y el servidor pierde un momento lo que deja de tener
+                    let r = kit::chip_menu(ui, &mode_label, mode_col, self.linked() && mode_letter.is_some());
+                    let r = kit::tip(r, t("tip.mode_t"), t("tip.mode_d"), &[], "");
+                    let cur_mode = mode_letter.as_deref().and_then(|m| m.chars().next());
+                    egui::Popup::menu(&r).show(|ui| {
+                        ui.set_width(300.0);
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        for (m, title, desc) in [('C', t("md.c_t"), t("md.c_d")), ('B', t("md.b_t"), t("md.b_d")), ('A', t("md.a_t"), t("md.a_d"))] {
+                            let on = cur_mode == Some(m);
+                            let (_, col) = theme::mode_style(Some(&m.to_string()));
+                            if kit::option_card(ui, on, col, title, desc, |ui| {
+                                let (rr, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                                kit::dot(ui.painter(), rr.center(), col, on);
+                            })
+                            .clicked()
+                                && !on
+                            {
+                                self.mode_ask = Some(m);
+                            }
+                        }
+                    });
                     // avisos de versión: cliente nuevo (lleva a Ajustes › Info) y firmware nuevo (lleva a Tools)
                     if let Some(v) = self.upd.client_notice() {
                         let r = kit::Btn::new(tf!("up.chip", v)).kind(kit::Kind::Fill(k.accent, k.on_btn)).small().show(ui);
@@ -2034,6 +2065,49 @@ impl App {
     }
 
     // ---- confirmación de pegados largos
+    /// Confirmación del cambio de modo del dongle: dice qué pierde el servidor mientras se reinicia.
+    fn confirm_mode(&mut self, ctx: &egui::Context) {
+        let Some(m) = self.mode_ask else { return };
+        let k = theme::tk();
+        let (_, col) = theme::mode_style(Some(&m.to_string()));
+        let title = match m {
+            'A' => t("md.a_t"),
+            'B' => t("md.b_t"),
+            _ => t("md.c_t"),
+        };
+        let mut close = false;
+        egui::Window::new(t("md.ask_title")).id(egui::Id::unique("confirm-mode")).title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                kit::dot(ui.painter(), r.center(), col, true);
+                ui.label(egui::RichText::new(tf!("md.ask", title)).font(theme::bold(15.0)).color(k.ink));
+            });
+            ui.add_space(6.0);
+            let loses = match m {
+                'A' => t("md.lose_hid"),
+                'B' => t("md.lose_sd"),
+                _ => t("md.lose_none"),
+            };
+            ui.label(egui::RichText::new(loses).color(k.dim));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if kit::Btn::primary(tf!("md.do", title)).show(ui).clicked() {
+                    self.send(Cmd::SetMode(m));
+                    self.note(tf!("md.sent", title), false);
+                    close = true;
+                }
+                if kit::Btn::new(t("w.cancel")).show(ui).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.mode_ask = None;
+        }
+    }
+
     fn confirm_paste(&mut self, ctx: &egui::Context, action: &mut Option<Action>) {
         let Some(p) = &self.pending else { return };
         let k = theme::tk();
@@ -2074,9 +2148,3 @@ impl App {
     }
 }
 
-/// «BOARDING» -> «Boarding».
-fn title_case(s: &str) -> String {
-    let lower = s.to_lowercase();
-    let mut c = lower.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-}

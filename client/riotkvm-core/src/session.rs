@@ -47,6 +47,9 @@ pub enum Cmd {
     /// Renombra el dongle (firmware 1.3.0+; persistente). Respuesta: `Event::Name`; firmware viejo: `Event::Name(None)`
     /// y `DeviceError` con [`crate::name::UNSUPPORTED`]. Sin enlace se descarta (la GUI solo lo ofrece conectada).
     SetName(String),
+    /// Modo USB del dongle: `'A'` solo microSD, `'B'` solo teclado y ratón, `'C'` las dos cosas. El dongle lo guarda y se
+    /// reinicia (el servidor lo vuelve a enumerar y el enlace se reconecta solo). Antes se suelta todo.
+    SetMode(char),
     ReleaseAll,
     /// Comparte la sesión con agentes: a partir de aquí la entrada de la persona les quita el control.
     Share(Arc<Control>),
@@ -339,7 +342,7 @@ fn apply(k: &mut Kvm, co: &mut MouseCoalescer, c: Cmd, opts: SessionOpts) -> Res
         Cmd::Repeat { .. } | Cmd::Paste(_) => Ok(()), // los trata `run` (necesitan eventos y cancelación)
         Cmd::Type(s) => k.type_text(&s, 0.0),
         Cmd::ReleaseAll => k.release_all(),
-        Cmd::Share(_) | Cmd::Agent(_) | Cmd::SetOpts(_) | Cmd::SetLed(_) | Cmd::SetName(_) | Cmd::Quit | Cmd::MouseAbs { .. } | Cmd::MouseRel { .. } => Ok(()), // los trata `run`
+        Cmd::Share(_) | Cmd::Agent(_) | Cmd::SetOpts(_) | Cmd::SetLed(_) | Cmd::SetName(_) | Cmd::SetMode(_) | Cmd::Quit | Cmd::MouseAbs { .. } | Cmd::MouseRel { .. } => Ok(()), // los trata `run`
     }
 }
 
@@ -716,6 +719,12 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
                             co.flush_into(k).and_then(|_| k.raw(&l.cmd())).map(|_| emit(Event::Led(Some(l))))
                         }
                         Cmd::SetName(n) => co.flush_into(k).and_then(|_| k.set_name(&n)).map(|n| emit(Event::Name(Some(n)))),
+                        Cmd::SetMode(m) => co
+                            .flush_into(k)
+                            .and_then(|_| k.release_all())
+                            .and_then(|_| k.raw(&format!("mode {}", m.to_ascii_lowercase())))
+                            .and_then(|_| k.t.flush())
+                            .map(|_| next_poll = Instant::now()),
                         other => apply(k, &mut co, other, opts),
                     };
                     if let Err(e) = r {
@@ -1335,6 +1344,20 @@ mod tests {
         sim.0.lock().unwrap().led = None;
         s.send(Cmd::SetLed(crate::Led::Off));
         wait_led(None);
+    }
+
+    /// Modo del dongle: `SetMode` suelta todo, envía SET_MODE y el estado nuevo llega en `Event::Status`.
+    #[test]
+    fn set_mode_releases_and_switches() {
+        let (s, sim, _link) = sim_rig("us");
+        s.send(Cmd::Key { usage: 0x04, down: true });
+        s.send(Cmd::SetMode('A'));
+        wait_until(|| sim.state().mode == 0);
+        let ops: Vec<u8> = sim.state().log.iter().map(|(op, _)| *op).collect();
+        let set = ops.iter().position(|&o| o == crate::ble_v1::SET_MODE).expect("SET_MODE enviado");
+        assert!(ops[..set].iter().any(|&o| o != crate::ble_v1::KEY_DOWN), "algo se suelta antes del cambio: {ops:?}");
+        s.send(Cmd::SetMode('C'));
+        wait_until(|| sim.state().mode == 2);
     }
 
     /// Nombre: se lee al conectar, `SetName` lo aplica (y se ve en el nombre del enlace al reconectar) y un firmware

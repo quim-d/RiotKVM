@@ -217,24 +217,6 @@ pub fn tip(resp: Response, title: &str, body: &str, keys: &[&str], note: &str) -
     })
 }
 
-/// Chip de estado: píldora suave con punto (claro/oscuro) o recuadro del color (hacker).
-pub fn chip(ui: &mut Ui, text: &str, color: Color32) -> Response {
-    let k = tk();
-    let g = ui.painter().layout_no_wrap(theme::case(text), theme::bold(12.0), color);
-    let dot = if k.hacker { 0.0 } else { 13.0 };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 20.0 + dot, 24.0), Sense::hover());
-    let cr = if k.hacker { CornerRadius::ZERO } else { CornerRadius::same(12) };
-    let p = ui.painter();
-    if k.hacker {
-        p.rect_stroke(rect, cr, Stroke::new(1.0, color), StrokeKind::Inside);
-    } else {
-        p.rect_filled(rect, cr, theme::tint(color));
-        p.circle_filled(Pos2::new(rect.min.x + 13.0, rect.center().y), 3.5, color);
-    }
-    p.galley(Pos2::new(rect.min.x + 10.0 + dot, rect.center().y - g.size().y / 2.0), g, color);
-    resp
-}
-
 /// Etiqueta de aviso: relleno amarillo (ámbar en hacker) con texto oscuro.
 pub fn warn_badge(ui: &mut Ui, text: &str) {
     let k = tk();
@@ -446,4 +428,37 @@ pub fn seg_compact(ui: &mut Ui, items: &[Seg], selected: Option<usize>) -> (Opti
         });
     let _ = inner;
     (picked, resps)
+}
+
+/// Chip que abre un menú (modo del dongle): como `chip`, con una flecha hacia abajo y clicable.
+pub fn chip_menu(ui: &mut Ui, text: &str, color: Color32, enabled: bool) -> Response {
+    let k = tk();
+    let g = ui.painter().layout_no_wrap(theme::case(text), theme::bold(12.0), color);
+    let dot = if k.hacker { 0.0 } else { 13.0 };
+    let caret = if enabled { 14.0 } else { 0.0 };
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 20.0 + dot + caret, 24.0), sense);
+    let cr = if k.hacker { CornerRadius::ZERO } else { CornerRadius::same(12) };
+    let p = ui.painter();
+    let hov = enabled && resp.hovered();
+    if k.hacker {
+        p.rect_stroke(rect, cr, Stroke::new(if hov { 2.0 } else { 1.0 }, color), StrokeKind::Inside);
+    } else {
+        p.rect_filled(rect, cr, if hov { color.gamma_multiply(0.22) } else { theme::tint(color) });
+        p.circle_filled(Pos2::new(rect.min.x + 13.0, rect.center().y), 3.5, color);
+    }
+    p.galley(Pos2::new(rect.min.x + 10.0 + dot, rect.center().y - g.size().y / 2.0), g, color);
+    if enabled {
+        let c = Pos2::new(rect.max.x - 13.0, rect.center().y + 1.0);
+        p.line_segment([c + Vec2::new(-3.5, -2.0), c], Stroke::new(1.6, color));
+        p.line_segment([c, c + Vec2::new(3.5, -2.0)], Stroke::new(1.6, color));
+    }
+    if resp.has_focus() {
+        p.rect_stroke(rect.expand(2.0), cr, Stroke::new(2.0, k.accent), StrokeKind::Outside);
+    }
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
 }
