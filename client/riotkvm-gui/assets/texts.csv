@@ -1,0 +1,448 @@
+# Textos de la GUI de RiotKVM. clave = la que usa el código (t("clave") / tf!("clave", ...)); contexto = dónde sale y qué significa cada {0}, {1}...; ca / es / en = el texto en cada idioma.
+# CSV estándar en UTF-8: separador coma; los campos con comas, comillas o saltos de línea van entre comillas dobles y una comilla dentro se escribe "". Las líneas que empiezan por # se ignoran.
+# Se incrusta en el binario: al editar este fichero hay que recompilar, y cargo test comprueba columnas, claves únicas, los tres idiomas y los mismos marcadores en cada uno.
+# Para probar textos sin recompilar: riotkvm-gui --export-texts /tmp/texts.csv, editarlo y arrancar con RIOTKVM_GUI_TEXTS=/tmp/texts.csv; la app lo recarga al guardarlo (se mira cada segundo), lo que falte o quede vacío sale del incrustado y los errores salen en la barra de estado y en stderr.
+clave,contexto,ca,es,en
+# ---- Ventana y barra superior
+app.title,Ventana principal › barra de título del sistema: título de la ventana (se actualiza al cambiar el idioma),RiotKVM - KVM de butxaca,RiotKVM - KVM de bolsillo,RiotKVM - pocket KVM
+top.settings,Barra superior › botón Ajustes: etiqueta (y título del tooltip y de la cabecera del cajón Ajustes); máx. 24 caracteres,Configuració,Ajustes,Settings
+top.tools,Barra superior › botón Dongle: etiqueta (y título del tooltip y de la cabecera del cajón Dongle); máx. 24 caracteres,Dongle,Dongle,Dongle
+top.tools_tip,Barra superior › botón Dongle: tooltip (descripción de qué contiene el cajón),"Nom, firmware i microSD del dongle.","Nombre, firmware y microSD del dongle.","The dongle's name, firmware and microSD."
+top.term,Barra superior › botón Terminal: etiqueta (y título del tooltip y de la cabecera del cajón Terminal); máx. 24 caracteres,Terminal,Terminal,Terminal
+top.mode_none,Barra superior › chip del modo del dongle: texto cuando no hay dongle conectado; máx. 24 caracteres,Sense dongle,Sin dongle,No dongle
+b.capture,Barra superior › botón principal Capturar: etiqueta (manda teclado y ratón al servidor); máx. 24 caracteres,Captura,Capturar,Capture
+b.release,Barra superior › botón Soltar (sustituye a Capturar mientras se está capturando): etiqueta; máx. 24 caracteres,Allibera,Soltar,Release
+b.take,Barra superior › botón Tomar control (sustituye a Capturar cuando manda un agente): etiqueta; máx. 24 caracteres,Pren el control,Tomar control,Take control
+b.nolink,Barra superior › botón Capturar desactivado cuando no hay enlace con el dongle: etiqueta; máx. 24 caracteres,Sense enllaç,Sin enlace,No link
+tip.capture_t,Barra superior › botón Capturar: tooltip (título),Abordar el servidor,Abordar el servidor,Board the server
+tip.capture_d,Barra superior › botón Capturar: tooltip (descripción),Tot el que facis va al servidor. També un clic a la imatge.,Todo lo que hagas va al servidor. También un clic en la imagen.,Everything you do goes to the server. A click on the image works too.
+tip.esc_note,"Barra superior › botón Capturar: tooltip, nota junto a las teclas de atajo para soltar (p. ej. «Esc Esc para soltar»)",per alliberar,para soltar,to release
+tip.release_t,Barra superior › botón Soltar: tooltip (título),Alliberar el servidor,Soltar el servidor,Release the server
+tip.release_d,Barra superior › botón Soltar: tooltip (descripción),Torna el teclat i el ratolí a aquest ordinador.,Devuelve el teclado y el ratón a este ordenador.,Gives keyboard and mouse back to this computer.
+tip.shortcut,"Barra superior › botón Soltar: tooltip, nota junto a las teclas que hacen lo mismo («atajo»)",drecera,atajo,shortcut
+tip.take_t,Barra superior › botón Tomar control: tooltip (título),Prendre el control,Tomar el control,Take control
+tip.take_d,Barra superior › botón Tomar control: tooltip (descripción),Pausa l'agent i et deixa el teclat i el ratolí.,Pausa al agente y te deja el teclado y el ratón.,Pauses the agent and gives you the keyboard and mouse.
+tip.stop_note,Barra superior › tooltips de Tomar control y de modo privado: nota junto a las teclas que paran al agente del todo,aturar l'agent del tot,parar al agente del todo,stop the agent completely
+tip.nolink_t,Barra superior › botón Sin enlace (desactivado): tooltip (título),Sense enllaç amb el dongle,Sin enlace con el dongle,No link to the dongle
+tip.nolink_d,"Barra superior › botón Sin enlace (desactivado): tooltip (descripción, qué comprobar)","Hi ha vídeo, però el dongle no respon. Mira que tingui llum.","Hay vídeo, pero el dongle no responde. Mira que tenga luz.","There's video, but the dongle doesn't respond. Check its light."
+tip.mode_t,Barra superior › chip del modo del dongle: tooltip (título),Mode del dongle,Modo del dongle,Dongle mode
+tip.mode_d,Barra superior › chip del modo del dongle: tooltip (descripción; al hacer clic abre el menú de modos),Clic per canviar el mode.,Clic para cambiar el modo.,Click to change the mode.
+tip.keys,Barra superior › botón Teclas: tooltip (descripción de la paleta Enviar teclas),"Escriu una combinació (ctrl+alt+supr, f12…) o tria'n una.","Escribe una combinación (ctrl+alt+supr, f12…) o elige una.","Type a combo (ctrl+alt+del, f12…) or pick one."
+tip.paste,Barra superior › botón Pegar y cajón Pegar › botón Pegar el portapapeles: tooltip (descripción),"Tecleja al servidor el text enganxat, amb el seu layout.","Teclea en el servidor el texto pegado, con su distribución.","Types the pasted text, using the server's layout."
+tip.paste_note,"Barra superior › botón Pegar: tooltip, nota junto al atajo de teclado configurado que pega el portapapeles",enganxa el porta-retalls,pega el portapapeles,types the clipboard
+tip.video,Barra superior › botón Vídeo: tooltip (descripción del cajón Vídeo),"Capturadora i resolució. Si no arriba imatge, torna a cercar aquí.","Capturadora y resolución. Si no llega imagen, vuelve a buscar aquí.",Capture card and resolution. No picture? Look again here.
+tip.eyes_link,Barra superior › logotipo de calavera: tooltip cuando el dongle está conectado (ojos verdes),Dongle connectat: els ulls en verd.,Dongle conectado: los ojos en verde.,Dongle connected: green eyes.
+tip.eyes_agent,Barra superior › logotipo de calavera: tooltip cuando manda un agente (ojos rojos),Mana l'agent: els ulls en vermell.,Manda el agente: los ojos en rojo.,The agent is in control: red eyes.
+tip.eyes_off,Barra superior › logotipo de calavera: tooltip sin dongle conectado (ojos apagados),Sense dongle: ulls apagats.,Sin dongle: ojos apagados.,No dongle: eyes off.
+tip.term,Barra superior › botón Terminal: tooltip (descripción),Una shell o un agent connectat a RiotKVM. Aquí el teclat no va al servidor.,Una shell o un agente conectado a RiotKVM. Aquí el teclado no va al servidor.,A shell or an agent connected to RiotKVM. Keys typed here don't reach the server.
+tip.settings,Barra superior › botón Ajustes: tooltip (lista de lo que se configura),"Ratolí, tema, teclat, llum, idioma i terminal.","Ratón, tema, teclado, luz, idioma y terminal.","Mouse, theme, keyboard, light, language and terminal."
+tip.repeat,Paleta Enviar teclas › botón Repetir: tooltip (descripción) y también texto de ayuda fijo bajo la fila de repetición,"Prem la tecla cada interval, per entrar a la BIOS o al menú.","Pulsa la tecla cada intervalo, para entrar en la BIOS o el menú.","Presses the key on a timer, to reach the BIOS or boot menu."
+m.auto,Barra superior › selector de ratón: etiqueta del segmento Auto (se oculta si falta ancho); máx. 24 caracteres,Auto,Auto,Auto
+m.auto_t,"Barra superior › selector de ratón, segmento Auto: tooltip (título); también en Ajustes › ratón y en el aviso al cambiar",Ratolí automàtic,Ratón automático,Automatic mouse
+m.auto_d,"Barra superior › selector de ratón, segmento Auto: tooltip (descripción); también descripción de la opción en Ajustes › ratón",Absolut normalment; relatiu a la BIOS.,Absoluto normalmente; relativo en la BIOS.,Absolute normally; relative in the BIOS.
+m.abs_t,"Barra superior › selector de ratón, segmento absoluto: tooltip (título); también en Ajustes › ratón y en el aviso al cambiar",Ratolí absolut,Ratón absoluto,Absolute mouse
+m.abs_d,"Barra superior › selector de ratón, segmento absoluto: tooltip (descripción); también descripción de la opción en Ajustes › ratón",El punter salta on fas clic. El normal en un escriptori.,El puntero salta donde haces clic. Lo normal en un escritorio.,The pointer jumps where you click. Normal on a desktop.
+m.rel_t,"Barra superior › selector de ratón, segmento relativo: tooltip (título); también en Ajustes › ratón y en el aviso al cambiar",Ratolí relatiu,Ratón relativo,Relative mouse
+m.rel_d,"Barra superior › selector de ratón, segmento relativo: tooltip (descripción); también descripción de la opción en Ajustes › ratón",Mou com un ratolí de veritat: per a BIOS i instal·ladors.,Mueve como un ratón real: para BIOS e instaladores.,Moves like a real mouse: for BIOS and installers.
+md.c_t,Barra superior › chip y menú del modo del dongle: nombre del modo Full; también {0} de md.ask/md.do/md.sent; corto,Full,Full,Full
+md.c_d,Barra superior › menú del modo del dongle: descripción de la opción Full,"Teclat, ratolí i microSD.","Teclado, ratón y microSD.","Keyboard, mouse and microSD."
+md.b_t,Barra superior › chip y menú del modo del dongle: nombre del modo solo HID (teclado y ratón); también {0} de md.ask/md.do/md.sent; corto,Només HID,Solo HID,HID only
+md.b_d,"Barra superior › menú del modo del dongle: descripción de la opción solo HID (Boarding = nombre interno del modo, no traducir)","Teclat i ratolí, sense la microSD (Boarding).","Teclado y ratón, sin la microSD (Boarding).","Keyboard and mouse, no microSD (Boarding)."
+md.a_t,Barra superior › chip y menú del modo del dongle: nombre del modo solo SD (pendrive); también {0} de md.ask/md.do/md.sent; corto,Només SD,Solo SD,SD only
+md.a_d,"Barra superior › menú del modo del dongle: descripción de la opción solo SD (Cargo = nombre interno del modo, no traducir)","La microSD com a pendrive, sense teclat ni ratolí (Cargo).","La microSD como pendrive, sin teclado ni ratón (Cargo).","The microSD as a USB stick, no keyboard or mouse (Cargo)."
+md.ask_title,"Diálogo de confirmación de cambio de modo del dongle: título interno de la ventana (no se muestra, va sin barra de título)",Canviar el mode del dongle,Cambiar el modo del dongle,Change the dongle mode
+md.ask,"Diálogo de confirmación de cambio de modo: pregunta en negrita; {0} = nombre del modo elegido (Full, Solo HID, Solo SD)",Canviar a {0}?,¿Cambiar a {0}?,Switch to {0}?
+md.lose_hid,Diálogo de cambio de modo a solo SD: aviso de lo que pierde el servidor mientras el dongle se reinicia,El dongle es reinicia: el servidor perd teclat i ratolí uns segons.,El dongle se reinicia: el servidor pierde teclado y ratón unos segundos.,The dongle restarts: the server loses keyboard and mouse for a few seconds.
+md.lose_sd,Diálogo de cambio de modo a solo HID: aviso de lo que pierde el servidor mientras el dongle se reinicia,El dongle es reinicia: el servidor deixa de veure la microSD. No ho facis si hi arrenca o s'instal·la.,El dongle se reinicia: el servidor deja de ver la microSD. No lo hagas si arranca o se instala desde ella.,The dongle restarts: the server stops seeing the microSD. Don't if it boots or installs from it.
+md.lose_none,Diálogo de cambio de modo a Full: aviso de lo que pierde el servidor mientras el dongle se reinicia,"El dongle es reinicia: el servidor perd teclat, ratolí i microSD uns segons.","El dongle se reinicia: el servidor pierde teclado, ratón y microSD unos segundos.","The dongle restarts: the server loses keyboard, mouse and microSD for a few seconds."
+md.do,"Diálogo de cambio de modo: botón de confirmar; {0} = nombre del modo elegido (Full, Solo HID, Solo SD)",Canvia a {0},Cambiar a {0},Switch to {0}
+md.sent,Barra de estado: aviso tras confirmar el cambio de modo; {0} = nombre del modo elegido,canviant a {0}: el dongle es reinicia,cambiando a {0}: el dongle se reinicia,switching to {0}: the dongle restarts
+nav.keys,Barra superior › botón Teclas (abre la paleta Enviar teclas): etiqueta; máx. 24 caracteres,Tecles,Teclas,Keys
+nav.keys_t,Barra superior › botón Teclas: tooltip (título),Enviar tecles,Enviar teclas,Send keys
+tab.free,"Pestaña de estado sobre el vídeo: título cuando hay enlace, nadie captura y no hay agente",Lliure,Libre,Free
+tab.free_sub,Pestaña de estado sobre el vídeo: subtítulo en estado Libre (cómo capturar),fes clic a la imatge per capturar,clic en la imagen para capturar,click the image to capture
+tab.captured,Pestaña de estado sobre el vídeo: título mientras se captura teclado y ratón,Capturat,Capturado,Captured
+tab.captured_sub,"Pestaña de estado sobre el vídeo: subtítulo al capturar; {0} = estado del teclado (completo/limitado), {1} = modo de ratón (abs/rel)",{0} · ratolí {1},{0} · ratón {1},{0} · mouse {1}
+tab.release,Pestaña de estado sobre el vídeo: texto junto a las teclas de atajo (Esc) para soltar la captura,alliberar,soltar,release
+tab.agent,Pestaña de estado sobre el vídeo: título cuando manda un agente; {0} = nombre del agente,{0} al comandament,{0} al mando,{0} in control
+tab.last,Pestaña de estado sobre el vídeo: subtítulo con agente al mando; {0} = última acción que hizo el agente,última: {0},última: {0},last: {0}
+tab.stopped,Pestaña de estado sobre el vídeo: título cuando has parado al agente del todo,Agent aturat,Agente parado,Agent stopped
+tab.stopped_sub,Pestaña de estado sobre el vídeo: subtítulo con el agente parado,no farà res fins que li tornis el control,no hará nada hasta que le devuelvas el control,won't do anything until you hand control back
+tab.you,Pestaña de estado sobre el vídeo: título cuando has tomado el control a un agente (sin pararlo),Tens el control,Tienes el control,You're in control
+tab.you_sub,Pestaña de estado sobre el vídeo: subtítulo cuando tienes el control y el agente espera,l'agent espera el seu torn,el agente espera su turno,the agent is waiting its turn
+tab.nolink,Pestaña de estado sobre el vídeo: título (fondo amarillo) cuando no hay enlace con el dongle,Sense enllaç,Sin enlace,No link
+tab.retry,"Pestaña de estado sobre el vídeo, sin enlace: subtítulo al reconectar; {0} = número de intento, {1} = motivo del fallo",reintent {0}: {1},reintento {0}: {1},retry {0}: {1}
+tab.connecting,"Pestaña de estado sobre el vídeo, sin enlace: subtítulo mientras se conecta al dongle",connectant…,conectando…,connecting…
+tab.searching,"Pestaña de estado sobre el vídeo, sin enlace: subtítulo buscando el dongle; {0} = transporte (BLE, puerto serie, mock…)",buscant el dongle ({0}),buscando el dongle ({0}),looking for the dongle ({0})
+# ---- Vídeo
+vid.menu,Barra superior › botón Vídeo: etiqueta y título del tooltip; también cabecera del cajón Vídeo; máx. 24 caracteres,Vídeo,Vídeo,Video
+vid.source,Cajón Vídeo › encabezado de sección de la lista de fuentes de vídeo,font,fuente,source
+vid.auto,Cajón Vídeo › lista de fuentes: opción que elige la capturadora automáticamente,Automàtica (capturadora si n'hi ha),Automática (capturadora si hay),Automatic (capture card if any)
+vid.card,Cajón Vídeo › lista de fuentes: sufijo tras el nombre de un dispositivo que es capturadora (empieza con espacio), (capturadora), (capturadora), (capture card)
+vid.none,Cajón Vídeo › lista de fuentes: opción para no usar vídeo,Cap (sense vídeo),Ninguna (sin vídeo),None (no video)
+vid.refresh,Cajón Vídeo › botón pequeño para volver a buscar fuentes: etiqueta y título del tooltip,Actualitza la llista,Actualizar lista,Refresh list
+vid.refresh_tip,Cajón Vídeo › botón Actualizar lista: tooltip (descripción),Torna a cercar capturadores.,Buscar capturadoras de nuevo.,Look for capture cards again.
+vid.res,Cajón Vídeo › encabezado de sección de la lista de resoluciones / fps,resolució / fps,resolución / fps,resolution / fps
+vid.low_lat,Cajón Vídeo › lista de resoluciones: sufijo tras «1280x720 · 60 fps» (empieza con espacio), (baixa latència), (baja latencia), (low latency)
+vid.m1080,Cajón Vídeo › lista de resoluciones (cuando la fuente no informa de modos): opción 1080p 30 fps,1080p30 · nitidesa,1080p30 · nitidez,1080p30 · sharp
+vid.m720_60,Cajón Vídeo › lista de resoluciones (cuando la fuente no informa de modos): opción 720p 60 fps,720p60 · fluïdesa,720p60 · fluidez,720p60 · smooth
+vid.m720_30,Cajón Vídeo › lista de resoluciones (cuando la fuente no informa de modos): opción 720p 30 fps,720p30 · lleuger,720p30 · ligero,720p30 · light
+vid.mode_missing,"Barra de estado: aviso al elegir fuente sin el modo guardado; {0} = modo pedido (ancho x alto@fps), {1} = modo usado en su lugar",el mode {0} no existeix en aquesta font: s'usa {1},el modo {0} no existe en esta fuente: se usa {1},mode {0} isn't available on this source: using {1}
+vid.none_err,"Área del vídeo sin imagen: mensaje de error en dos líneas; {0} = error del sistema; «recursos» cita el texto del error, mantenerlo","Sense vídeo: {0}
+Si diu «recursos», un altre programa usa la capturadora. Es reintenta cada 2 s.","Sin vídeo: {0}
+Si dice «recursos», otro programa usa la capturadora. Reintento cada 2 s.","No video: {0}
+If it says «recursos», another program uses the capture card. Retrying every 2 s."
+vid.waiting,Área del vídeo sin imagen: mensaje mientras llega el primer fotograma,Esperant el vídeo...,Esperando vídeo...,Waiting for video...
+vid.black,Área del vídeo: título del aviso (fondo amarillo) cuando la imagen lleva unos segundos en negro,"Hi ha senyal, però la imatge és negra","Llega señal, pero la imagen es negra","Signal, but the picture is black"
+vid.black_d,Área del vídeo: descripción del aviso de imagen en negro,Pot ser la BIOS o una pantalla en repòs. Prem Maj per despertar-la.,Puede ser la BIOS o una pantalla en reposo. Pulsa Mayús para despertarla.,It may be the BIOS or a sleeping screen. Press Shift to wake it.
+vid.blind,Área del vídeo sin imagen: nota bajo el mensaje de error/espera,El teclat funciona igualment: pots capturar i escriure a cegues.,El teclado funciona igual: puedes capturar y escribir a ciegas.,The keyboard still works: you can capture and type blind.
+# ---- Enviar teclas
+keys.system,Paleta Enviar teclas › lista de combinaciones: encabezado del grupo Sistema,Sistema,Sistema,System
+keys.fn,Paleta Enviar teclas › lista de combinaciones: encabezado del grupo de teclas de función / BIOS,Funcions / BIOS,Funciones / BIOS,Function keys / BIOS
+keys.stop,Paleta Enviar teclas › fila de repetición: botón rojo para parar la repetición en curso; corto,Atura,Parar,Stop
+keys.start_repeat,Paleta Enviar teclas › fila de repetición: botón para empezar a repetir la tecla (y título de su tooltip); corto,Repeteix,Repetir,Repeat
+Ctrl+Alt+Supr / Del,Paleta Enviar teclas › grupos Sistema y Linux TTY: nombre de la combinación Ctrl+Alt+Supr (se dibuja como teclas separadas por + y /),Ctrl+Alt+Supr / Del,Ctrl+Alt+Supr / Del,Ctrl+Alt+Del
+Impr Pant,Paleta Enviar teclas › grupo Sistema: nombre de la tecla Imprimir pantalla (se dibuja como tecla),Impr Pant,Impr Pant,Print Screen
+Alt+SysRq (luego la tecla de orden),"Paleta Enviar teclas › grupo Sistema: combinación Alt+SysRq de Linux, tras la que se pulsa la tecla de orden (se dibuja como teclas)",Alt+SysRq (després la tecla d'ordre),Alt+SysRq (luego la tecla de orden),Alt+SysRq (then the command key)
+Ctrl+Alt+Retroceso,Paleta Enviar teclas › grupo Linux TTY: combinación Ctrl+Alt+Retroceso (se dibuja como teclas separadas por +),Ctrl+Alt+Retrocés,Ctrl+Alt+Retroceso,Ctrl+Alt+Backspace
+Supr,Paleta Enviar teclas › grupo Funciones / BIOS: nombre de la tecla Suprimir (se dibuja como tecla),Supr,Supr,Del
+RePág,Paleta Enviar teclas › grupo Funciones / BIOS: nombre de la tecla Re Pág / Page Up (se dibuja como tecla),RePàg,RePág,PgUp
+AvPág,Paleta Enviar teclas › grupo Funciones / BIOS: nombre de la tecla Av Pág / Page Down (se dibuja como tecla),AvPàg,AvPág,PgDn
+pal.hint,Paleta Enviar teclas › campo de búsqueda: texto de ejemplo (placeholder),"ctrl+alt+supr, f12, tty2…","ctrl+alt+supr, f12, tty2…","ctrl+alt+del, f12, tty2…"
+pal.keys,"Paleta Enviar teclas › junto al campo de búsqueda: ayuda de teclado (Intro envía, Esc cierra)",↵ envia · esc tanca,↵ enviar · esc cerrar,↵ send · esc close
+pal.raw,Paleta Enviar teclas › lista vacía: aviso de que Intro enviará lo escrito tal cual; {0} = texto escrito en el campo,↵ envia «{0}» tal qual,↵ envía «{0}» tal cual,↵ sends «{0}» as typed
+pal.repeat,"Paleta Enviar teclas › fila de repetición: etiqueta delante de los campos tecla, intervalo y duración",repetir,repetir,repeat
+# ---- Pegar y portapapeles
+paste.menu,Barra superior › botón Pegar (abre el cajón Pegar): etiqueta; máx. 24 caracteres,Enganxa,Pegar,Paste
+paste.clip,Cajón Pegar › botón principal: etiqueta; {0} = atajo de teclado configurado para pegar (p. ej. Ctrl+Shift+V),Enganxa el porta-retalls ({0}),Pegar el portapapeles ({0}),Paste clipboard ({0})
+paste.confirm,Cajón Pegar › casilla: pedir confirmación en todos los pegados; {0} = umbral de caracteres (500) a partir del que siempre se pide,"confirma sempre (si no, només > {0} caràcters)","confirmar siempre (si no, solo > {0} caracteres)",always confirm (otherwise only > {0} characters)
+paste.clip_t,Cajón Pegar › botón Pegar el portapapeles: tooltip (título),Enganxar el porta-retalls,Pegar el portapapeles,Paste the clipboard
+pw.title,Cajón Pegar: cabecera del cajón y título del tooltip del botón Pegar de la barra superior,Enganxa,Pegar,Paste
+pw.layout,"Cajón Pegar: nota bajo el botón; {0} = layout usado (p. ej. es, o «us (teclas físicas)»), {1} = origen («servidor» o «BIOS»)",Es tecleja amb el layout {0} ({1}).,Se teclea con el layout {0} ({1}).,Typed with layout {0} ({1}).
+pw.us_physical,Cajón Pegar › nota pw.layout: valor de {0} cuando se teclea por teclas físicas,us (tecles físiques),us (teclas físicas),us (physical keys)
+pw.server,Cajón Pegar › nota pw.layout: valor de {1} cuando el layout es el del servidor,servidor,servidor,server
+pw.chars,Cajón Pegar › junto a los botones: contador; {0} = número de caracteres escritos en el cuadro de texto,{0} caràcters,{0} caracteres,{0} characters
+pw.type,Cajón Pegar › botón principal que teclea en el servidor el texto del cuadro,Tecleja-ho al servidor,Teclear en el servidor,Type on the server
+pw.clear,Cajón Pegar › botón que vacía el cuadro de texto,Esborra,Limpiar,Clear
+pw.text,Cajón Pegar › encabezado de sección del cuadro de texto,Text,Texto,Text
+pw.hint,Cajón Pegar › cuadro de texto multilínea: texto de ejemplo (placeholder),enganxa o escriu aquí…,pega o escribe aquí…,paste or type here…
+pw.by_layout_t,Cajón Pegar › sección Cómo se teclea: título de la opción que usa la distribución del servidor,Text,Texto,Text
+pw.by_layout_d,Cajón Pegar › sección Cómo se teclea: descripción de la opción Texto (layout del servidor),Amb la distribució del teclat del servidor.,Con la distribución del teclado del servidor.,Using the server's keyboard layout.
+pw.physical_t,Cajón Pegar › sección Cómo se teclea: título de la opción de teclas físicas,Tecles físiques,Teclas físicas,Physical keys
+pw.physical_d,Cajón Pegar › sección Cómo se teclea: descripción de la opción Teclas físicas,"Posició US, per a la BIOS.","Posición US, para la BIOS.","US positions, for the BIOS."
+pw.per_key,Cajón Pegar › sección Cómo se teclea: velocidad; {0} = milisegundos por tecla,{0} ms per tecla,{0} ms por tecla,{0} ms per key
+pw.how,Cajón Pegar › encabezado de la sección de modo de tecleo,Com es tecleja,Cómo se teclea,How it's typed
+cp.title,Diálogo de confirmación de pegado largo: título en negrita,Confirma l'enganxada,Confirmar pegado,Confirm paste
+cp.summary,"Diálogo de confirmación de pegado: resumen; {0} = caracteres, {1} = líneas, {2} = layout, {3} = segundos estimados","{0} caràcters, {1} línies, layout {2}. Uns {3} s.","{0} caracteres, {1} líneas, layout {2}. Unos {3} s.","{0} characters, {1} lines, layout {2}. About {3} s."
+cp.bad,"Diálogo de confirmación de pegado: aviso; {0} = nº de caracteres que el layout no puede teclear, {1} = lista de esos caracteres",Es saltaran {0} caràcters que aquest layout no té: {1},Se saltarán {0} caracteres que este layout no tiene: {1},{0} characters missing from this layout will be skipped: {1}
+cp.type,Diálogo de confirmación de pegado: botón para confirmar y teclear; corto,Tecleja,Teclear,Type
+cp.badge,Diálogo de confirmación de pegado: etiqueta de aviso junto a cp.bad; corto,Atenció,Atención,Heads up
+cb.open,"Barra de estado: aviso de error al pegar el portapapeles (Windows), no se pudo abrir",no s'ha pogut obrir el porta-retalls (el fa servir un altre programa?),no se pudo abrir el portapapeles (¿lo está usando otro programa?),couldn't open the clipboard (is another program using it?)
+cb.files,Barra de estado: aviso de error al pegar el portapapeles cuando contiene ficheros (Windows),el porta-retalls conté fitxers: només es tecleja text,el portapapeles contiene archivos: solo se teclea texto,the clipboard holds files: only text can be typed
+cb.image,Barra de estado: aviso de error al pegar el portapapeles cuando contiene una imagen (Windows),el porta-retalls conté una imatge: només es tecleja text,el portapapeles contiene una imagen: solo se teclea texto,the clipboard holds an image: only text can be typed
+cb.no_text,Barra de estado: aviso de error al pegar el portapapeles sin texto (Windows),el porta-retalls no conté text,el portapapeles no contiene texto,the clipboard has no text
+cb.read,"Barra de estado: aviso de error al pegar, no se pudo leer el portapapeles (Windows)",no s'ha pogut llegir el porta-retalls,no se pudo leer el portapapeles,couldn't read the clipboard
+cb.lock,"Barra de estado: aviso de error al pegar, no se pudo bloquear el portapapeles (Windows)",no s'ha pogut bloquejar el porta-retalls,no se pudo bloquear el portapapeles,couldn't lock the clipboard
+cb.windows_only,Barra de estado: aviso de error al pegar el portapapeles en sistemas que no son Windows (sugiere Ctrl+V sin capturar),Aquí no es pot llegir el porta-retalls: fes Ctrl+V sense capturar.,Aquí no se puede leer el portapapeles: usa Ctrl+V sin capturar.,The clipboard can't be read here: press Ctrl+V while not captured.
+# ---- Barra de estado y avisos
+bar.kbd_full,"Pestaña de vídeo › subtítulo en captura: {0} de tab.captured_sub, teclado completo (hook del sistema activo)",teclat complet,teclado total,full keyboard
+bar.kbd_limited,"Pestaña de vídeo › subtítulo en captura: {0} de tab.captured_sub, teclado limitado (sin hook del sistema)",teclat limitat,teclado limitado,limited keyboard
+bar.bios,"Barra de estado › chip de aviso: el servidor está en la BIOS (sin ratón absoluto); corto, máx. 112 caracteres",BIOS (sense ratolí),BIOS (ratón no disponible),BIOS (no mouse)
+bar.stats,Barra de estado › tooltip de «Np · fps» (2 líneas): {0}x{1} resolución; {2}→{3} edad del fotograma ms; {4} decodificación ms; {5} descartados; {6}-{8} teclas/clics/movimientos enviados; {9} errores; {10} hook ok/NO; {11} eventos vistos por el hook,"vídeo {0}x{1} · edat {2}→{3} ms · dec {4} ms · descartats {5}
+enviat: tecles {6} · clics {7} · mov {8} · err {9} · hook {10} (n'ha vist {11})","vídeo {0}x{1} · edad {2}→{3} ms · dec {4} ms · descartados {5}
+enviado: teclas {6} · clics {7} · mov {8} · err {9} · hook {10} (vio {11})","video {0}x{1} · age {2}→{3} ms · dec {4} ms · dropped {5}
+sent: keys {6} · clicks {7} · moves {8} · err {9} · hook {10} (saw {11})"
+bar.ev_write,Barra de estado › tooltip de estadísticas: etiqueta de la línea de latencia evento→escritura BLE (p50/p99); máx. 112 caracteres,esdeveniment→write,evento→write,event→write
+bar.cancel_esc,Barra de estado › botón pequeño: cancela el trabajo en curso (pegar/repetir); máx. 24 caracteres recomendado,Cancel·la (Esc),Cancelar (Esc),Cancel (Esc)
+bar.ping,Barra de estado › texto junto a resolución y fps: tiempo de ida y vuelta del enlace; {0} = milisegundos,enllaç {0} ms,enlace {0} ms,link {0} ms
+st.insecure,"Barra de estado › chip de aviso: dongle con firmware sin cifrado; corto, máx. 112 caracteres",sense xifrar,sin cifrar,unencrypted
+st.insecure_tip,Barra de estado › tooltip del chip «sin cifrar»: explica el riesgo y pide actualizar el firmware,El dongle té firmware anterior a 1.5.0: qualsevol a prop pot teclejar. Actualitza'l.,El dongle tiene firmware anterior a 1.5.0: cualquiera cerca podría teclear. Actualízalo.,The dongle runs firmware older than 1.5.0: anyone nearby could type. Update it.
+st.chain_t,Barra de estado › tooltip de la cadena mac·BLE·usb·hid·hdmi: título,Cadena d'enllaç,Cadena de enlace,Link chain
+st.chain_d,Barra de estado › tooltip de la cadena de enlace: descripción (punto apagado = donde se corta),Del Mac al servidor. El punt apagat marca on es talla.,Del Mac al servidor. El punto apagado marca dónde se corta.,From this Mac to the server. A dark dot marks the break.
+st.sd_tip,Barra de estado › tooltip del indicador «sd»: qué es la microSD del dongle,La microSD del dongle (modes A i C).,La microSD del dongle (modos A y C).,The dongle's microSD (modes A and C).
+st.leds_tip,Barra de estado › tooltip de los LED Num/Caps/Scroll: luces del teclado del servidor,Llums del teclat del servidor.,Luces del teclado del servidor.,The server keyboard's lights.
+st.retry,Barra de estado › cadena de enlace: etiqueta del nodo BLE al reconectar; {0} = número de intento; muy corto,reintent {0},reintento {0},retry {0}
+st.sd_none,Barra de estado › indicador sd en rojo: falta la microSD en modos A o C; muy corto,sd sense targeta,sd sin tarjeta,sd no card
+n.busy,Barra de estado › aviso (error): se intenta pegar con un trabajo ya en curso,ja hi ha una feina en curs (Esc la cancel·la),ya hay un trabajo en curso (Esc lo cancela),a job is already running (Esc cancels it)
+n.empty,Barra de estado › aviso (error): pegar con el portapapeles vacío,no hi ha cap text per teclejar,no hay texto que teclear,nothing to type
+n.bad_chars,"Barra de estado › aviso (error) al pegar: {0} = nº de caracteres no tecleables, {1} = layout del servidor, {2} = lista de esos caracteres",Es saltaran {0} caràcters que el layout {1} no té: {2},Se saltarán {0} caracteres que el layout {1} no tiene: {2},{0} characters missing from layout {1} will be skipped: {2}
+n.typing,Barra de estado › aviso: empieza a pegar/teclear el portapapeles; {0} = número de caracteres,teclejant {0} caràcters (Esc cancel·la)...,tecleando {0} caracteres (Esc cancela)...,typing {0} characters (Esc cancels)...
+n.bad_combo,Barra de estado › aviso (error): combinación de teclas inválida; {0} = mensaje de error del parser,combinació no vàlida: {0},combinación no válida: {0},invalid key combo: {0}
+n.sending,Barra de estado › aviso: se envía una combinación de teclas; {0} = la combinación (p. ej. Ctrl+Alt+Supr),enviant: {0},enviando: {0},sending: {0}
+n.repeating,"Barra de estado › aviso: empieza a repetir una combinación; {0} = combinación, {1} = intervalo en ms, {2} = duración en s",repetint {0} cada {1} ms durant {2} s (Esc atura),repitiendo {0} cada {1} ms durante {2} s (Esc para),repeating {0} every {1} ms for {2} s (Esc stops)
+n.layout,Barra de estado › aviso: se cambió la distribución del teclado del servidor; {0} = nombre del layout,distribució del teclat del servidor: {0},distribución del teclado del servidor: {0},server keyboard layout: {0}
+n.target,"Barra de estado › aviso al cambiar el sistema del servidor (Ajustes o barra superior): {0} = sistema o «manual», {1} = n.via_rel/n.via_abs",equip controlat: {0} (clics {1}),equipo controlado: {0} (clics {1}),controlled machine: {0} (clicks {1})
+n.via_rel,"Barra de estado › aviso n.target: valor de {1}, los clics salen por el ratón relativo",pel ratolí relatiu,por el ratón relativo,via the relative mouse
+n.via_abs,"Barra de estado › aviso n.target: valor de {1}, los clics salen por el informe absoluto",per l'informe absolut,por el informe absoluto,via the absolute report
+n.mouse,Barra de estado › aviso al cambiar el modo de ratón: {0} = modo elegido (automático/absoluto/relativo),ratolí: {0},ratón: {0},mouse: {0}
+n.mouse_auto_bios,Barra de estado › aviso: en modo automático se detecta la BIOS y el ratón pasa a relativo,BIOS detectada: el ratolí passa a relatiu,BIOS detectada: el ratón pasa a relativo,BIOS detected: mouse switched to relative
+n.mouse_auto_abs,Barra de estado › aviso: en modo automático se sale de la BIOS y el ratón vuelve a absoluto,fora de la BIOS: el ratolí torna a absolut,fuera de la BIOS: el ratón vuelve a absoluto,out of the BIOS: mouse back to absolute
+job.paste,"Barra de estado › etiqueta del trabajo en curso con barra de progreso (pegar, seguida de hecho/total); muy corto",enganxar,pegar,paste
+job.repeat,Barra de estado › etiqueta del trabajo en curso con spinner; {0} = combinación que se repite; corto,repetir {0},repetir {0},repeat {0}
+h.no_chord,Atajo de pegar desactivado: sale en el botón Pegar del cajón y en Ajustes › Info (s.info_paste) en lugar del atajo,(sense drecera),(sin atajo),(no shortcut)
+tr.ble_mock,Descripción del transporte BLE simulado (pruebas): sale en Ajustes › Info (enlace) y en «buscando el dongle ({0})»,BLE simulat,BLE simulado,simulated BLE
+tr.serial,Descripción del transporte serie sin puerto: sale en Ajustes › Info (enlace) y en «buscando el dongle ({0})»,sèrie,serie,serial
+# ---- Botones comunes de ventanas
+w.cancel,"Botón Cancelar genérico: diálogos de modo del dongle y de pegado, actualizaciones, escritura de microSD y emparejamiento de dongles",Cancel·la,Cancelar,Cancel
+w.close,Cajón lateral › botón de cerrar (icono X): tooltip,Tancar,Cerrar,Close
+# ---- Ajustes
+s.tab_target,Ajustes › navegación lateral: pestaña Servidor (ratón y sistema del servidor); máx. 24 caracteres,Servidor,Servidor,Server
+s.tab_keyboard,Ajustes › navegación lateral: pestaña Teclado (layout del servidor); máx. 24 caracteres,Teclat,Teclado,Keyboard
+s.tab_light,Ajustes › navegación lateral: pestaña Luz (LED del dongle); máx. 24 caracteres,Llum,Luz,Light
+s.tab_lang,Ajustes › navegación lateral: pestaña Idioma de la app; máx. 24 caracteres,Idioma,Idioma,Language
+s.tab_info,Ajustes › navegación lateral: pestaña Info (versiones y datos); máx. 24 caracteres,Info,Info,About
+s.os_title,Ajustes › pestaña Servidor: título de sección de las tarjetas de sistema operativo,Sistema del servidor,Sistema del servidor,Server OS
+s.advanced,Ajustes › pestaña Servidor: sección plegable Avanzado (por dónde salen los clics),Avançat,Avanzado,Advanced
+s.clicks_via,Ajustes › pestaña Servidor › Avanzado: etiqueta antes de las opciones absoluto/relativo,Clics per:,Clics por:,Clicks via:
+s.abs,Ajustes › Servidor › Avanzado: opción radio absoluto; también en Ajustes › Info como modo de ratón,absolut,absoluto,absolute
+s.rel,Ajustes › Servidor › Avanzado: opción radio relativo; también en Ajustes › Info como modo de ratón,relatiu,relativo,relative
+s.rel_macos,Ajustes › pestaña Servidor: aviso si el ratón está en relativo y el servidor es macOS,"Amb relatiu, el clic no funciona a macOS: usa absolut.","Con relativo, el clic no funciona en macOS: usa absoluto.",Relative clicks don't work on macOS: use absolute.
+s.rel_na,Ajustes › pestaña Servidor: aviso si el ratón está en relativo (el ajuste de clics no aplica),"Amb relatiu, aquest ajust no s'aplica.","Con relativo, este ajuste no se aplica.","With relative, this setting doesn't apply."
+s.env_note,Ajustes › pestaña Servidor: aviso de que la variable de entorno RIOTKVM_ABS_BUTTONS fija el ajuste,Fixat per RIOTKVM_ABS_BUTTONS.,Fijado por RIOTKVM_ABS_BUTTONS.,Set by RIOTKVM_ABS_BUTTONS.
+s.manual,Barra de estado › aviso n.target: valor de {0} cuando el sistema se eligió a mano en Avanzado,manual,manual,manual
+s.auto,Ajustes › pestaña Luz › tarjeta: luz automática; en minúsculas también en Ajustes › Info (ratón automático),Automàtica,Automática,Auto
+s.color,Ajustes › pestaña Luz › tarjeta: luz de color fijo; título,Color fix,Color fijo,Fixed colour
+s.off,Ajustes › pestaña Luz › tarjeta: luz apagada; título,Apagada,Apagada,Off
+s.auto_d,Ajustes › pestaña Luz › tarjeta Automática: descripción,Canvia segons el mode i la connexió.,Cambia según el modo y la conexión.,Changes with the mode and connection.
+s.color_d,Ajustes › pestaña Luz › tarjeta Color fijo: descripción,Sempre del color que triïs.,Siempre del color que elijas.,Always the colour you pick.
+s.off_d,Ajustes › pestaña Luz › tarjeta Apagada: descripción,"Sense llum, per a sales a les fosques.","Sin luz, para salas a oscuras.","No light, for dark rooms."
+s.color_t,Ajustes › pestaña Luz: título de sección de las muestras de color (solo con Color fijo),Color,Color,Colour
+s.color_more,"Ajustes › pestaña Luz › botón «+» tras las muestras: tooltip, abre el selector de color",Un altre color,Otro color,Another colour
+s.color_custom,Ajustes › pestaña Luz: nombre del color cuando no es una muestra (seguido de #RRGGBB); muy corto,propi,propio,custom
+s.prev_auto,Ajustes › pestaña Luz › vista previa del dongle: pie con luz automática,Automàtica: canvia sola,Automática: cambia sola,Auto: changes by itself
+s.prev_color,Ajustes › pestaña Luz › vista previa del dongle: pie con color fijo,Així es veu ara la llum del dongle,Así se ve ahora la luz del dongle,This is how the dongle light looks now
+s.prev_off,Ajustes › pestaña Luz › vista previa del dongle: pie con luz apagada,La llum del dongle és apagada,La luz del dongle está apagada,The dongle light is off
+s.bright,Ajustes › pestaña Luz: título de sección del deslizador de brillo,Brillantor,Brillo,Brightness
+s.no_led,Ajustes › pestaña Luz: aviso si el firmware del dongle no controla la luz,Firmware sense control de la llum: actualitza'l.,Firmware sin control de la luz: actualízalo.,Firmware has no light control: update it.
+s.ax_missing,Ajustes › pestaña Teclado (macOS): aviso de que falta el permiso de Accesibilidad,"Sense el permís d'Accessibilitat, Cmd+Tab i altres dreceres del sistema no arriben al servidor.","Sin el permiso de Accesibilidad, Cmd+Tab y otros atajos del sistema no llegan al servidor.","Without the Accessibility permission, Cmd+Tab and other system shortcuts don't reach the server."
+s.ax_open,Ajustes › pestaña Teclado (macOS) › botón: pide el permiso de Accesibilidad,Obrir Accessibilitat,Abrir Accesibilidad,Open Accessibility
+s.kbd_title,Ajustes › pestaña Teclado: título sobre la lista de layouts del servidor,Idioma del teclat del servidor,Idioma del teclado del servidor,Server keyboard layout
+s.lang_title,Ajustes › pestaña Idioma: título sobre los idiomas de la app,Idioma de l'aplicació,Idioma de la aplicación,App language
+s.info_mouse,Ajustes › pestaña Info: línea del modo de ratón; {0} = modo (p. ej. «automática (absoluto)»),ratolí: {0},ratón: {0},mouse: {0}
+s.rel_bios,Ajustes › pestaña Info: modo de ratón en uso dentro de {0} de s.info_mouse cuando es relativo (BIOS),relatiu (BIOS),relativo (BIOS),relative (BIOS)
+s.info_release,Ajustes › pestaña Info: atajo para soltar la captura; {0} = atajo (Ctrl+Shift+F12),alliberar la captura: {0},soltar la captura: {0},release capture: {0}
+s.info_link,"Ajustes › pestaña Info: transporte del enlace; {0} = BLE, puerto serie o tr.*",enllaç: {0},enlace: {0},link: {0}
+s.info_paste,Ajustes › pestaña Info: atajo de pegar el portapapeles; {0} = atajo o h.no_chord,enganxar el porta-retalls: {0},pegar el portapapeles: {0},paste clipboard: {0}
+s.tab_agents,"Ajustes › navegación lateral: pestaña Agentes (MCP, modo privado, permisos); máx. 24 caracteres",Agents,Agentes,Agents
+s.tab_term,Ajustes › navegación lateral: pestaña Terminal; máx. 24 caracteres,Terminal,Terminal,Terminal
+s.tab_look,Ajustes › navegación lateral: pestaña Apariencia (tema); máx. 24 caracteres,Aparença,Apariencia,Appearance
+s.look_title,Ajustes › pestaña Apariencia: título de sección de las tarjetas de tema,Tema,Tema,Theme
+s.mouse_title,Ajustes › pestaña Servidor: título de sección de las tarjetas de modo de ratón,Ratolí,Ratón,Mouse
+os.tip_t,Barra superior › selector de sistema del servidor: título del tooltip; {0} = nombre del sistema,Servidor: {0},Servidor: {0},Server: {0}
+os.win_d,Descripción de Windows: tarjeta en Ajustes › Servidor y tooltip del selector de sistema en la barra superior,"Windows 10 i 11, també Windows Server.","Windows 10 y 11, también Windows Server.","Windows 10 and 11, Windows Server too."
+os.mac_d,Descripción de macOS: tarjeta en Ajustes › Servidor y tooltip del selector de sistema en la barra superior,Macs amb Intel o Apple Silicon.,Macs con Intel o Apple Silicon.,Macs with Intel or Apple Silicon.
+os.x11_d,Descripción de Linux X11: tarjeta en Ajustes › Servidor y tooltip del selector de sistema en la barra superior,"Sessió Xorg: Debian, Arch, XFCE, i3, Mint…","Sesión Xorg: Debian, Arch, XFCE, i3, Mint…","Xorg session: Debian, Arch, XFCE, i3, Mint…"
+os.wl_d,Descripción de Linux Wayland: tarjeta en Ajustes › Servidor y tooltip del selector de sistema en la barra superior,"Sessió Wayland: Fedora, Ubuntu, GNOME, KDE…","Sesión Wayland: Fedora, Ubuntu, GNOME, KDE…","Wayland session: Fedora, Ubuntu, GNOME, KDE…"
+c.cyan,"Ajustes › Luz › muestra de color cian: tooltip y nombre bajo las muestras (en minúscula, se capitaliza)",cian,cian,cyan
+c.green,"Ajustes › Luz › muestra de color verde: tooltip y nombre bajo las muestras (en minúscula, se capitaliza)",verd,verde,green
+c.red,"Ajustes › Luz › muestra de color rojo: tooltip y nombre bajo las muestras (en minúscula, se capitaliza)",vermell,rojo,red
+c.orange,"Ajustes › Luz › muestra de color naranja: tooltip y nombre bajo las muestras (en minúscula, se capitaliza)",taronja,naranja,orange
+c.blue,"Ajustes › Luz › muestra de color azul: tooltip y nombre bajo las muestras (en minúscula, se capitaliza)",blau,azul,blue
+c.purple,"Ajustes › Luz › muestra de color lila: tooltip y nombre bajo las muestras (en minúscula, se capitaliza)",lila,lila,purple
+c.yellow,"Ajustes › Luz › muestra de color amarillo: tooltip y nombre bajo las muestras (en minúscula, se capitaliza)",groc,amarillo,yellow
+c.white,"Ajustes › Luz › muestra de color blanco: tooltip y nombre bajo las muestras (en minúscula, se capitaliza)",blanc,blanco,white
+th.hacker,Ajustes › pestaña Apariencia › tarjeta de tema Hacker: título; máx. 24 caracteres,Hacker,Hacker,Hacker
+th.hacker_d,Ajustes › pestaña Apariencia › tarjeta de tema Hacker: descripción,"Fòsfor sobre negre, com la pantalla del dongle.","Fósforo sobre negro, como la pantalla del dongle.","Phosphor on black, like the dongle's screen."
+th.light,Ajustes › pestaña Apariencia › tarjeta de tema Claro: título; máx. 24 caracteres,Clar,Claro,Light
+th.light_d,Ajustes › pestaña Apariencia › tarjeta de tema Claro: descripción,"Blanc i gris fred, blau d'acció. Per al dia.","Blanco y gris frío, azul de acción. Para el día.","White and cool grey, blue for actions. For daytime."
+th.dark,Ajustes › pestaña Apariencia › tarjeta de tema Oscuro: título; máx. 24 caracteres,Fosc,Oscuro,Dark
+th.dark_d,Ajustes › pestaña Apariencia › tarjeta de tema Oscuro: descripción,La mateixa paleta en grafit. Per a la nit.,La misma paleta en grafito. Para la noche.,The same palette in graphite. For night use.
+# ---- Agentes y terminal
+mcp.title,Ajustes › pestaña Agentes: título de sección del MCP en Claude Code y Codex,MCP de RiotKVM,MCP de RiotKVM,RiotKVM MCP
+mcp.check,Ajustes › Agentes › MCP: botón pequeño que vuelve a comprobar; también título de su tooltip; corto,Comprovar,Comprobar,Check
+mcp.tip,Ajustes › Agentes › MCP › tooltip del botón Comprobar; {0} = ruta del riotkvm-mcp de esta versión,Mira si Claude Code i Codex tenen aquesta versió: {0},Mira si Claude Code y Codex tienen esta versión: {0},Checks if Claude Code and Codex have this version: {0}
+mcp.checking,Ajustes › Agentes › MCP › estado de la fila de un cliente: comprobando,comprovant...,comprobando...,checking...
+mcp.nocli,Ajustes › Agentes › MCP › estado de la fila: el CLI (Claude Code/Codex) no está instalado,no instal·lat en aquest equip,no instalado en este equipo,not installed on this computer
+mcp.missing,Ajustes › Agentes › MCP › estado de la fila: el cliente no tiene el MCP riotkvm,sense el MCP,sin el MCP,MCP not set up
+mcp.ok,Ajustes › Agentes › MCP › estado de la fila: MCP activo y de esta versión,"actiu, d'aquesta versió","activo, de esta versión","active, this build"
+mcp.other,Ajustes › Agentes › MCP › estado de la fila: apunta a otra copia; {0} = ruta registrada,apunta a una altra còpia: {0},apunta a otra copia: {0},points to another copy: {0}
+mcp.broken,Ajustes › Agentes › MCP › estado de la fila (error): apunta a un fichero inexistente; {0} = ruta registrada,apunta a un fitxer que ja no hi és: {0},apunta a un fichero que ya no está: {0},points to a missing file: {0}
+mcp.failed,Ajustes › Agentes › MCP › estado de la fila (error): falló la instalación o comprobación; {0} = error,no s'ha pogut: {0},no se ha podido: {0},failed: {0}
+mcp.install,Ajustes › Agentes › MCP › botón pequeño de la fila: instalar el MCP (y título de su tooltip); corto,Instal·lar,Instalar,Install
+mcp.update,Ajustes › Agentes › MCP › botón pequeño de la fila: actualizar el MCP (y título de su tooltip); corto,Actualitzar,Actualizar,Update
+mcp.install_d,"Ajustes › Agentes › MCP › tooltip de Instalar/Actualizar: {0} = cliente (Claude Code/Codex), {1} = ruta del riotkvm-mcp",Registra riotkvm a {0} ({1}). Reinicia les sessions obertes.,Registra riotkvm en {0} ({1}). Reinicia las sesiones abiertas.,Registers riotkvm in {0} ({1}). Restart open sessions.
+tm.settings,"Cajón Terminal › cabecera › botón de engranaje: título del tooltip, abre Ajustes › Terminal",Ajustos del terminal,Ajustes del terminal,Terminal settings
+tm.settings_d,Cajón Terminal › cabecera › botón de engranaje: descripción del tooltip,"Què s'obre, permís, mida de lletra i MCP.","Qué se abre, permiso, tamaño de letra y MCP.","What opens, permission, font size and MCP."
+tm.profile,Ajustes › pestaña Terminal: título de sección de las tarjetas de perfil (qué se abre),Què s'obre,Qué se abre,What opens
+tm.font,Ajustes › pestaña Terminal: título de sección del deslizador de tamaño de letra,Mida de la lletra,Tamaño de letra,Font size
+tm.font_d,Ajustes › pestaña Terminal: nota bajo el deslizador de tamaño con los atajos de zoom,També amb ⌘+ / ⌘− / ⌘0 (Ctrl a Linux i Windows).,También con ⌘+ / ⌘− / ⌘0 (Ctrl en Linux y Windows).,Also ⌘+ / ⌘− / ⌘0 (Ctrl on Linux and Windows).
+tm.shell,"Nombre del perfil Shell: tarjeta en Ajustes › Terminal, selector y botón «Abrir {0}» del cajón Terminal; corto",Shell,Shell,Shell
+tm.custom,"Nombre del perfil de orden propia: tarjeta en Ajustes › Terminal, selector y botón «Abrir {0}» del cajón; corto",Altre,Otro,Other
+tm.shell_d,Ajustes › pestaña Terminal › tarjeta de perfil Shell: descripción,"La teva shell, amb riotkvm d'aquesta versió.","Tu shell, con riotkvm de esta versión.","Your shell, with this build's riotkvm."
+tm.claude_d,Ajustes › pestaña Terminal › tarjeta de perfil Claude Code: descripción,Claude Code amb el MCP de RiotKVM.,Claude Code con el MCP de RiotKVM.,Claude Code with the RiotKVM MCP.
+tm.codex_d,Ajustes › pestaña Terminal › tarjeta de perfil Codex: descripción,Codex amb el MCP de RiotKVM.,Codex con el MCP de RiotKVM.,Codex with the RiotKVM MCP.
+tm.custom_d,Ajustes › pestaña Terminal › tarjeta de perfil Otro: descripción,Qualsevol ordre; pot fer servir riotkvm o riotkvm-mcp.,Cualquier orden; puede usar riotkvm o riotkvm-mcp.,Any command; it can use riotkvm or riotkvm-mcp.
+tm.custom_hint,Ajustes › pestaña Terminal › campo de orden propia: texto de ejemplo (placeholder),"ordre, p. ex. aider --model ...","orden, p. ej. aider --model ...","command, e.g. aider --model ..."
+tm.custom_empty,Cajón Terminal › error (vía tm.err) al abrir el perfil Otro sin orden escrita,Escriu l'ordre que vols obrir.,Escribe la orden que quieres abrir.,Type the command to open.
+tm.open,"Cajón Terminal › cabecera › botón pequeño sin sesión viva; {0} = perfil (Shell, Claude Code, Codex, Otro); corto",Obrir {0},Abrir {0},Open {0}
+tm.restart,Cajón Terminal › cabecera › botón pequeño con sesión viva y título de su tooltip; corto,Reiniciar,Reiniciar,Restart
+tm.restart_d,Cajón Terminal › cabecera › tooltip del botón Reiniciar: descripción,Tanca la sessió d'ara i n'obre una de nova.,Cierra la sesión actual y abre una nueva.,Closes the current session and opens a new one.
+tm.trust,Ajustes › pestaña Agentes › sección de permisos: casilla para confiar en el terminal,Confiar en aquest terminal,Confiar en este terminal,Trust this terminal
+tm.trust_d,Ajustes › pestaña Agentes › nota bajo la casilla «Confiar en este terminal»,No demana permís mentre la finestra sigui oberta.,No pide permiso mientras la ventana esté abierta.,No permission prompts while this window is open.
+tm.no_share,Cajón Terminal › aviso en rojo arriba: esta ventana no comparte el dongle con los agentes,Aquesta finestra no comparteix el dongle: l'agent no el veurà.,Esta ventana no comparte el dongle: el agente no lo verá.,This window isn't sharing the dongle: the agent won't see it.
+tm.err,Cajón Terminal › error en rojo arriba: no se pudo abrir el proceso; {0} = mensaje de error,No s'ha pogut obrir: {0},No se ha podido abrir: {0},Couldn't open: {0}
+tm.exited,Cajón Terminal › pie al terminar el proceso; {0} = código de salida o «terminado» (tm.exit_code/tm.exit_done),Procés acabat ({0}),Proceso terminado ({0}),Process ended ({0})
+# ---- Cajón Dongle
+tl.tab_dongles,"Cajón Dongle › barra de pestañas › pestaña Dongles (nombre, lista de dongles y propietarios): máx. 24 caracteres",Dongles,Dongles,Dongles
+tl.tab_fw,Cajón Dongle › barra de pestañas › pestaña Firmware (versiones y flasheo): máx. 24 caracteres,Firmware,Firmware,Firmware
+tl.tab_sd,Cajón Dongle › barra de pestañas › pestaña microSD (instalar Ventoy en la SD): máx. 24 caracteres,microSD,microSD,microSD
+tl.writing,Cajón Dongle › trabajo en curso (flasheo o Ventoy) › aviso bajo la barra de progreso cuando ya escribe y no se puede cancelar,escrivint: no desconnectis res (ja no es pot cancel·lar),escribiendo: no desenchufes nada (ya no se puede cancelar),writing: don't unplug anything (can't cancel now)
+tl.details,Cajón Dongle › bloque plegable con el registro del trabajo (flasheo/Ventoy): cabecera; {0} = número de líneas de registro,detalls ({0}),detalles ({0}),details ({0})
+tl.installed,Cajón Dongle › pestaña Firmware › tarjeta Firmware: etiqueta de la fila de la versión instalada en el dongle; máx. 24 caracteres,Instal·lada,Instalada,Installed
+tl.name,Cajón Dongle › pestaña Dongles: título de la sección para renombrar el dongle; máx. 24 caracteres,Nom,Nombre,Name
+tl.name_offline,Cajón Dongle › pestaña Dongles › sección Nombre: texto atenuado cuando no hay dongle conectado,sense connexió,sin conexión,not connected
+tl.name_old_fw,Cajón Dongle › pestaña Dongles › sección Nombre: aviso cuando el firmware del dongle no permite renombrarlo,Cal firmware 1.3.0 o posterior per canviar-lo.,Requiere firmware 1.3.0 o posterior para cambiarlo.,Needs firmware 1.3.0 or later to rename it.
+tl.name_save,Cajón Dongle › pestaña Dongles › sección Nombre: botón para guardar el nombre nuevo; máx. 24 caracteres,Desa,Guardar,Save
+tl.name_rules,Cajón Dongle › pestaña Dongles › sección Nombre: aviso junto al campo cuando el nombre no es válido (caracteres permitidos y longitud),A-Z 0-9 . _ - (màx. 20),A-Z 0-9 . _ - (máx. 20),A-Z 0-9 . _ - (max. 20)
+tl.checking,Cajón Dongle › pestaña Firmware › tarjeta Firmware › fila Instalada: valor mientras se lee la versión por USB,comprovant...,comprobando...,checking...
+tl.published,Cajón Dongle › pestaña Firmware › tarjeta Firmware: etiqueta de la fila de la última versión publicada en GitHub; máx. 24 caracteres,Publicada,Publicada,Published
+tl.querying,Cajón Dongle › pestaña Firmware › tarjeta Firmware › fila Publicada: valor mientras se consulta GitHub,consultant GitHub...,consultando GitHub...,querying GitHub...
+tl.no_release,Cajón Dongle › pestaña Firmware › tarjeta Firmware › fila Publicada: valor cuando GitHub no tiene ninguna release (404),encara no hi ha cap release publicada,aún no hay ninguna release publicada,no release published yet
+tl.query_failed,Cajón Dongle › pestaña Firmware › tarjeta Firmware › fila Publicada: error en rojo; {0} = mensaje de error de la consulta,no s'ha pogut consultar: {0},no se pudo consultar: {0},couldn't check: {0}
+tl.check_again,Cajón Dongle › pestaña Firmware › tarjeta Firmware: botón pequeño para volver a consultar las versiones; máx. 24 caracteres,Torna a comprovar,Comprobar otra vez,Check again
+tl.versions,Cajón Dongle › pestaña Firmware: título de la sección/tarjeta con las versiones instalada y publicada; máx. 24 caracteres,Firmware,Firmware,Firmware
+tl.src_release_d,Cajón Dongle › pestaña Firmware › sección Qué flashear › tarjeta «La última versión»: descripción bajo el título,Verificada per SHA-256.,Verificada por SHA-256.,Verified by SHA-256.
+tl.src_file_d,Cajón Dongle › pestaña Firmware › sección Qué flashear › tarjeta «Un factory.bin propio»: descripción bajo el título,No es comprova d'on ve.,No se comprueba de dónde viene.,Its origin isn't checked.
+tl.sd_intro_d,Cajón Dongle › pestaña microSD › texto de introducción (Instala Ventoy…): tooltip al pasar el ratón; sin límite de longitud,Arrenca en BIOS (també l'antiga) i UEFI. Les eines van a /Tools.,Arranca en BIOS (también la antigua) y UEFI. Las herramientas van en /Tools.,Boots on legacy BIOS and UEFI. Tools go in /Tools.
+tl.what,Cajón Dongle › pestaña Firmware: título de la sección para elegir el origen del firmware; máx. 24 caracteres,Què cal gravar,Qué flashear,What to flash
+tl.src_release,Cajón Dongle › pestaña Firmware › sección Qué flashear: título de la tarjeta de opción «última release de GitHub»,L'última versió,La última versión,Latest version
+tl.src_file,Cajón Dongle › pestaña Firmware › sección Qué flashear: título de la tarjeta de opción «fichero .bin propio»,Un factory.bin propi,Un factory.bin propio,Your own factory.bin
+tl.file_hint,Cajón Dongle › pestaña Firmware › opción .bin propio: texto de ejemplo (placeholder) del campo de ruta del fichero,ruta del .bin (o arrossega'l a la finestra),ruta del .bin (o arrástralo a la ventana),.bin path (or drop it on the window)
+tl.file_warn,Cajón Dongle › pestaña Firmware › opción .bin propio: aviso bajo el campo de ruta,Només es comprova el xip. Usa un firmware de confiança.,Solo se comprueba el chip. Usa un firmware de confianza.,Only the chip is checked. Use trusted firmware.
+tl.port,Cajón Dongle › pestaña Firmware: título de la sección para elegir el puerto serie; máx. 24 caracteres,Port,Puerto,Port
+tl.port_auto,Cajón Dongle › pestaña Firmware › sección Puerto: opción del desplegable para detectar el puerto automáticamente; máx. 24 caracteres,automàtic,automático,automatic
+tl.rescan_tip,Cajón Dongle › pestaña Firmware › sección Puerto › botón de refrescar (solo icono): tooltip,torna a cercar ports,volver a buscar puertos,rescan ports
+tl.downgrade,Cajón Dongle › pestaña Firmware: casilla para permitir instalar una versión más antigua,Permet baixar de versió,Permitir bajar de versión,Allow downgrade
+tl.dry_run,Cajón Dongle › pestaña Firmware: casilla para simular el flasheo sin escribir nada,Simulació (no escriu res),Simulación (no escribe nada),Dry run (writes nothing)
+tl.no_fw_pick_bin,Cajón Dongle › pestaña Firmware: motivo (atenuado) por el que no se puede flashear la última versión al no haber firmware publicado,no hi ha firmware publicat: tria un .bin propi,no hay firmware publicado: elige un .bin propio,no published firmware: pick your own .bin
+tl.upgrade,"Cajón Dongle › pestaña Firmware: mensaje en verde antes de flashear; {0} = versión instalada, {1} = versión publicada nueva",hi ha una versió nova: {0} → {1},hay versión nueva: {0} → {1},new version: {0} → {1}
+tl.same,Cajón Dongle › pestaña Firmware: mensaje antes de flashear cuando la versión publicada es la instalada,ja la tens: pots reinstal·lar-la,ya la tienes: puedes reinstalarla,you already have it: you can reinstall
+tl.older,Cajón Dongle › pestaña Firmware: aviso antes de flashear cuando la publicada es más antigua que la instalada,la publicada és més antiga,la publicada es más antigua,the published one is older
+tl.unknown,Cajón Dongle › pestaña Firmware: mensaje antes de flashear cuando no se sabe la versión instalada,versió actual desconeguda: s'instal·larà la publicada,versión actual desconocida: se instalará la publicada,current version unknown: the published one will be installed
+tl.pick_bin,Cajón Dongle › pestaña Firmware › opción .bin propio: motivo (atenuado) por el que no se puede flashear mientras no hay fichero,tria el fitxer .bin,elige el fichero .bin,pick the .bin file
+tl.boot_tip,Cajón Dongle › pestaña Firmware › texto pequeño con las instrucciones del botón BOOT: tooltip,"Si el dongle no respon, el firmware pot estar trencat.","Si el dongle no responde, el firmware puede estar roto.","If the dongle doesn't respond, its firmware may be broken."
+tl.simulate,Cajón Dongle › pestaña Firmware: botón principal para lanzar el flasheo cuando está marcada la simulación; máx. 24 caracteres,Simula la gravació,Simular flasheo,Simulate flash
+tl.flash,Cajón Dongle › pestaña Firmware: botón principal para flashear (pide confirmación); máx. 24 caracteres,Grava...,Flashear...,Flash...
+tl.flash_warn,Cajón Dongle › pestaña Firmware › confirmación de flasheo: aviso sobre los botones Sí/No,El dongle es reinicia en mode descàrrega i es reescriu tot.,El dongle se reinicia en modo descarga y se reescribe todo.,The dongle reboots into download mode and everything is rewritten.
+tl.yes_flash,Cajón Dongle › pestaña Firmware › confirmación de flasheo: botón rojo para confirmar; máx. 24 caracteres,"Sí, grava","Sí, flashear","Yes, flash"
+tl.no,"Cajón Dongle: botón «No» de las confirmaciones (flasheo, quitar el dongle a otro equipo, liberar el dongle); máx. 24 caracteres",No,No,No
+tl.job_dry,Cajón Dongle › trabajo en curso: título en negrita sobre la barra de progreso de una simulación de flasheo,Simulació de la gravació,Simulación del flasheo,Flash dry run
+tl.job_flash,Cajón Dongle › trabajo en curso: título en negrita sobre la barra de progreso del flasheo real,Gravant el firmware,Flasheando el firmware,Flashing the firmware
+tl.no_fw,Cajón Dongle › pestaña Firmware › resultado del trabajo: error en rojo si al flashear no hay firmware publicado,no hi ha cap firmware publicat,no hay firmware publicado,no published firmware
+tl.dry_ok,Cajón Dongle › pestaña Firmware › resultado del trabajo: mensaje en verde al terminar bien la simulación,simulació correcta: no s'ha tocat el dongle (detalls a sota),simulación correcta: no se ha tocado el dongle (detalles abajo),dry run OK: the dongle wasn't touched (details below)
+tl.flashed,"Cajón Dongle › pestaña Firmware › resultado en verde tras flashear; {0} = chip, {1} = MB de flash, {2} = versión con la que arranca","gravat ({0}, {1} MB): el dongle arrenca amb fw={2}","flasheado ({0}, {1} MB): el dongle arranca con fw={2}","flashed ({0}, {1} MB): the dongle boots with fw={2}"
+tl.flashed_nover,Cajón Dongle › pestaña Firmware › resultado tras flashear sin poder confirmar la versión; {0} = chip,"gravat ({0}), però no confirma la versió: torna a connectar el dongle","flasheado ({0}), pero no confirma la versión: vuelve a conectar el dongle","flashed ({0}), but the version isn't confirmed: replug the dongle"
+tl.sd_intro,Cajón Dongle › pestaña microSD: texto de introducción arriba del todo; {0} = versión de Ventoy,Instal·la Ventoy {0} a la SD. Esborra tot el disc.,Instala Ventoy {0} en la SD. Borra todo el disco.,Installs Ventoy {0} on the SD. Erases the whole disk.
+tl.sd_slow,Cajón Dongle › pestaña microSD: aviso bajo la introducción sobre la velocidad de la SD a través del dongle,Pel dongle la SD va a ~1 MB/s: copia les ISO amb un lector.,Por el dongle la SD va a ~1 MB/s: copia las ISO con un lector.,Through the dongle the SD runs at ~1 MB/s: copy ISOs with a reader.
+tl.sd_windows,"Cajón Dongle › pestaña microSD: error en rojo en Windows, donde la pestaña no funciona (no traducir `riotkvm sd ventoy`)",Encara no funciona a Windows: usa macOS o Linux (o `riotkvm sd ventoy`).,Aún no funciona en Windows: usa macOS o Linux (o `riotkvm sd ventoy`).,Doesn't work on Windows yet: use macOS or Linux (or `riotkvm sd ventoy`).
+tl.refresh_disks,Cajón Dongle › pestaña microSD: botón pequeño para volver a listar los discos; máx. 24 caracteres,Actualitza la llista de discos,Actualizar lista de discos,Refresh disk list
+tl.no_disks,Cajón Dongle › pestaña microSD: texto cuando no se encuentra ningún disco,"No hi ha discos. Posa el dongle en mode A o C, o usa un lector.","No hay discos. Pon el dongle en modo A o C, o usa un lector.","No disks found. Set the dongle to mode A or C, or use a reader."
+tl.unusable,Cajón Dongle › pestaña microSD › lista de discos: nota bajo un disco que no se puede elegir; {0} = motivo,no es pot fer servir: {0},no se puede usar: {0},can't be used: {0}
+tl.pick_disk,Cajón Dongle › pestaña microSD: texto bajo la lista cuando aún no hay disco elegido,Tria un disc.,Elige un disco.,Pick a disk.
+tl.contents,Cajón Dongle › pestaña microSD: encabezado de la lista de lo que hay en el disco elegido; {0} = identificador del disco,Contingut actual de {0} (es perdrà):,Contenido actual de {0} (se perderá):,Current contents of {0} (will be lost):
+tl.odd_disk,Cajón Dongle › pestaña microSD: aviso cuando el disco elegido no parece ni el dongle ni un lector de tarjetas,Compte: no sembla ni el dongle ni un lector de targetes.,Ojo: no parece ni el dongle ni un lector de tarjetas.,Careful: this doesn't look like the dongle or a card reader.
+tl.copy_isos,Cajón Dongle › pestaña microSD: consejo sobre dónde copiar las ISO después de instalar Ventoy,"Copia les teves ISO a la SD: instal·ladors a l'arrel, eines a /Tools.","Copia tus ISOs a la SD: instaladores en la raíz, herramientas en /Tools.","Copy your ISOs to the SD: installers at the root, tools in /Tools."
+tl.confirm,Cajón Dongle › pestaña microSD: etiqueta junto al campo donde se escribe el disco para confirmar; {0} = identificador del disco,"Per confirmar, escriu «{0}»:",Para confirmar escribe «{0}»:,"To confirm, type ""{0}"":"
+tl.erase,Cajón Dongle › pestaña microSD: botón rojo que borra el disco e instala Ventoy; {0} = identificador del disco,Esborra {0} i escriu-hi Ventoy,Borrar {0} y escribir Ventoy,Erase {0} and write Ventoy
+tl.admin,Cajón Dongle › pestaña microSD: nota pequeña bajo el botón de borrar,Demanarà la contrasenya d'administrador i ho verificarà.,Pedirá la contraseña de administrador y lo verificará.,"Asks for the admin password, then verifies the write."
+tl.job_ventoy,Cajón Dongle › trabajo en curso: título sobre la barra de progreso al instalar Ventoy; {0} = identificador del disco,Ventoy a {0},Ventoy en {0},Ventoy on {0}
+tl.unmounting,Cajón Dongle › trabajo Ventoy: etapa junto a la barra de progreso; {0} = identificador del disco,desmuntant {0},desmontando {0},unmounting {0}
+tl.asking,Cajón Dongle › trabajo Ventoy: etapa junto a la barra de progreso mientras pide permiso de administrador,demanant permís per escriure al disc,pidiendo permiso para escribir el disco,asking for permission to write the disk
+tl.ventoy_done,"Cajón Dongle › pestaña microSD › resultado en verde; {0} = versión de Ventoy, {1} = identificador del disco, {2} = tamaño de la partición",Ventoy {0} a punt a {1} ({2}).,Ventoy {0} listo en {1} ({2}).,Ventoy {0} ready on {1} ({2}).
+dg.near,Cajón Dongle › pestaña Dongles: título de la sección con los dongles visibles por Bluetooth; máx. 24 caracteres,A prop,Cerca,Nearby
+dg.searching,Cajón Dongle › pestaña Dongles › sección Cerca: texto con spinner mientras busca dongles,cercant dongles...,buscando dongles...,looking for dongles...
+dg.none,Cajón Dongle › pestaña Dongles › sección Cerca: texto cuando no se ve ningún dongle,No es veu cap RiotKVM. És endollat i amb llum?,No se ve ningún RiotKVM. ¿Está enchufado y con luz?,No RiotKVM in sight. Is it plugged in and lit?
+dg.no_ble,Cajón Dongle › pestaña Dongles: texto en lugar de la lista cuando no se usa Bluetooth,La llista de dongles és per Bluetooth.,La lista de dongles es por Bluetooth.,The dongle list is over Bluetooth.
+dg.st_mine,Cajón Dongle › pestaña Dongles › fila de dongle: etiqueta de estado junto al nombre (emparejado contigo); máx. 24 caracteres,Teu,Tuyo,Yours
+dg.st_connected,Cajón Dongle › pestaña Dongles › fila de dongle: etiqueta de estado junto al nombre (conectado ahora); máx. 24 caracteres,Connectat,Conectado,Connected
+dg.st_in_use,Cajón Dongle › pestaña Dongles › fila de dongle: etiqueta de estado junto al nombre (lo usa otro equipo); máx. 24 caracteres,En ús per un altre equip,En uso por otro equipo,In use by another computer
+dg.st_pairing,Cajón Dongle › pestaña Dongles › fila de dongle: etiqueta de estado (en modo emparejamiento); máx. 24 caracteres,Per aparellar,Para emparejar,Ready to pair
+dg.st_foreign,"Cajón Dongle › pestaña Dongles › fila de dongle: etiqueta de estado (emparejado con otros, no contigo); máx. 24 caracteres",D'un altre,De otro,Someone else's
+dg.st_legacy,Cajón Dongle › pestaña Dongles › fila de dongle: etiqueta de estado (firmware sin propietarios ni cifrado); máx. 24 caracteres,Firmware antic,Firmware antiguo,Old firmware
+dg.connect,Cajón Dongle › pestaña Dongles › fila de dongle: botón para conectarse a él; máx. 24 caracteres,Connecta,Conectar,Connect
+dg.pair,Cajón Dongle › pestaña Dongles › fila de dongle en modo emparejamiento: botón para emparejar; máx. 24 caracteres,Aparella,Emparejar,Pair
+dg.forget,Cajón Dongle › pestaña Dongles › fila de dongle (visible o emparejado no visible): botón y título de su tooltip; máx. 24 caracteres,Oblida,Olvidar,Forget
+dg.forget_tip,Cajón Dongle › pestaña Dongles › botón Olvidar: descripción del tooltip,L'oblida en aquest equip; al dongle segueix sent propietari fins que el treguis.,Lo olvida en este equipo; en el dongle sigues de propietario hasta que te quites.,Forgets it on this computer; you stay an owner on the dongle until removed.
+dg.take_q,Cajón Dongle › pestaña Dongles › confirmación al conectar un dongle en uso por otro equipo: pregunta,En ús per un altre equip: li treus?,En uso por otro equipo: ¿quitárselo?,In use by another computer: take it over?
+dg.take_d,Cajón Dongle › pestaña Dongles › confirmación de quitar el dongle a otro equipo: explicación bajo la pregunta,L'altre equip es desconnectarà i no hi tornarà sol.,El otro equipo se desconectará y no volverá solo.,The other computer will be disconnected and won't come back by itself.
+dg.take_yes,Cajón Dongle › pestaña Dongles › confirmación de quitar el dongle a otro equipo: botón rojo; máx. 24 caracteres,"Sí, treu-l'hi","Sí, quitárselo","Yes, take it"
+dg.boot_help,Cajón Dongle › pestaña Dongles: nota pequeña bajo la lista de dongles,"Mantén BOOT 2,5 s per aparellar un altre equip","Mantén BOOT 2,5 s para emparejar otro equipo",Hold BOOT 2.5 s to pair another computer
+dg.boot_foreign,Cajón Dongle › pestaña Dongles › fila de dongle de otro: subtítulo bajo el nombre,"Per fer-lo teu, mantén-ne BOOT 2,5 s.","Para hacerlo tuyo, mantén su BOOT 2,5 s.","To make it yours, hold its BOOT 2.5 s."
+dg.legacy_d,Cajón Dongle › pestaña Dongles › fila de dongle con firmware antiguo: subtítulo bajo el nombre,Sense propietaris ni xifrat: actualitza'l.,Sin propietarios ni cifrado: actualízalo.,No owners or encryption: update it.
+dg.pairing,Cajón Dongle › pestaña Dongles: texto con spinner arriba mientras se empareja (con botón Cancelar),"Aparellant... (si ja té propietaris, mantén BOOT 2,5 s)","Emparejando... (si ya tiene propietarios, mantén BOOT 2,5 s)","Pairing... (if it already has owners, hold BOOT 2.5 s)"
+dg.paired,Barra de estado: aviso al emparejar con éxito; {0} = nombre del dongle,Aparellat amb {0},Emparejado con {0},Paired with {0}
+dg.pair_failed,Barra de estado: aviso de error al emparejar; {0} = motivo,No s'ha aparellat: {0},No se ha emparejado: {0},Pairing failed: {0}
+dg.took,Barra de estado: aviso tras quitarle el dongle a otro equipo,Has tret el dongle a un altre equip,Has quitado el dongle a otro equipo,You took the dongle from another computer
+dg.paired_unseen,Cajón Dongle › pestaña Dongles: título de la sección con los dongles emparejados que no están a la vista,Aparellats que no es veuen,Emparejados que no se ven,"Paired, not in sight"
+dg.owners,Cajón Dongle › pestaña Dongles: título de la sección de propietarios del dongle conectado; {0} = nombre del dongle,Propietaris de {0},Propietarios de {0},Owners of {0}
+dg.this_pc,Cajón Dongle › pestaña Dongles › lista de propietarios: etiqueta junto al propietario que es este equipo; máx. 24 caracteres,aquest equip,este equipo,this computer
+dg.remove,Cajón Dongle › pestaña Dongles › lista de propietarios: botón para quitar a otro propietario; máx. 24 caracteres,Treu,Quitar,Remove
+dg.free,Cajón Dongle › pestaña Dongles › sección Propietarios: botón rojo para dejar de ser propietario (pide confirmación),Allibera aquest dongle,Liberar este dongle,Release this dongle
+dg.free_q,Cajón Dongle › pestaña Dongles › confirmación de liberar el dongle: aviso sobre los botones Sí/No,"Deixaràs de ser-ne propietari: per tornar caldrà BOOT 2,5 s.","Dejarás de ser su propietario: para volver hará falta BOOT 2,5 s.",You'll stop being its owner: coming back needs BOOT 2.5 s.
+dg.free_yes,Cajón Dongle › pestaña Dongles › confirmación de liberar el dongle: botón rojo; máx. 24 caracteres,"Sí, allibera'l","Sí, liberarlo","Yes, release it"
+dg.owners_loading,Cajón Dongle › pestaña Dongles › sección Propietarios: texto con spinner mientras lee la lista,llegint propietaris...,leyendo propietarios...,reading owners...
+dg.owners_err,Cajón Dongle › pestaña Dongles › sección Propietarios: error en rojo; {0} = motivo,no s'han pogut llegir: {0},no se pudieron leer: {0},couldn't read them: {0}
+dg.insecure,Cajón Dongle › pestaña Dongles: aviso en lugar de la sección de propietarios si el enlace no va cifrado,"Connexió sense xifrar: el firmware és antic, actualitza'l (pestanya Firmware).","Conexión sin cifrar: el firmware es antiguo, actualízalo (pestaña Firmware).","Unencrypted link: the firmware is old, update it (Firmware tab)."
+dg.secure,Cajón Dongle › pestaña Dongles › sección Propietarios: línea en verde bajo el título,Connexió xifrada i autenticada,Conexión cifrada y autenticada,"Encrypted, authenticated link"
+dg.offline,Cajón Dongle › pestaña Dongles: texto en lugar de la sección de propietarios cuando no hay dongle conectado,Sense connexió amb cap dongle.,Sin conexión con ningún dongle.,Not connected to any dongle.
+# ---- Compartir con agentes
+sh.stop,"Pestaña del vídeo › cabecera, mientras controla un agente: botón rojo para pararlo y título de su tooltip; máx. 24 caracteres",Atura l'agent,Parar agente,Stop agent
+sh.stop_tip,Pestaña del vídeo › botón Parar agente: descripción del tooltip; {0} = atajo de teclado (Ctrl+Shift+F11),Deixa anar les tecles i cancel·la el pendent ({0}).,Suelta las teclas y cancela lo pendiente ({0}).,Releases keys and cancels what's pending ({0}).
+sh.take,"Pestaña del vídeo › cabecera, mientras controla un agente: botón para pausarlo y tomar tú el control; máx. 24 caracteres",Pren el control,Tomar control,Take control
+sh.give,"Pestaña del vídeo › cabecera, cuando le has quitado el control al agente: botón y título de su tooltip; máx. 24 caracteres",Torna el control,Devolver control,Give control back
+sh.give_tip,Pestaña del vídeo › botón Devolver control: descripción del tooltip,L'agent podrà tornar a teclejar i veure la pantalla.,El agente podrá volver a teclear y ver la pantalla.,The agent will be able to type and see the screen again.
+sh.private_tip,Descripción del modo privado: tooltip del botón Privado de la barra superior y tarjeta en Ajustes › Agentes,"L'agent no veu ni actua, i no s'apunta res.","El agente no ve ni actúa, y no se apunta nada.","The agent can't see or act, and nothing is logged."
+sh.private_title,Ajustes › Agentes: título de la sección de privacidad; máx. 24 caracteres,Privacitat,Privacidad,Privacy
+sh.private_now,Título del modo privado: tarjeta-interruptor en Ajustes › Agentes y título del tooltip del botón Privado de la barra superior,Mode privat,Modo privado,Private mode
+sh.private_short,"Barra superior › botón de modo privado (desactivado, solo si hay agente): etiqueta corta; máx. 24 caracteres",Privat,Privado,Private
+sh.start_private,Ajustes › Agentes › sección Privacidad: casilla para arrancar la app en modo privado,Començar en mode privat,Empezar en modo privado,Start in private mode
+sh.start_private_d,Ajustes › Agentes › sección Privacidad: explicación bajo la casilla «Empezar en modo privado»,L'agent no veu res fins que li tornis el control.,El agente no ve nada hasta que le devuelvas el control.,The agent sees nothing until you give control back.
+sh.perm_title,Ajustes › Agentes: título de la sección de permisos de los agentes; máx. 24 caracteres,Permisos,Permisos,Permissions
+sh.private_on,Modo privado activo: botón de la barra superior y distintivo en la cabecera de la pestaña del vídeo; máx. 24 caracteres,Privat,Privado,Private
+sh.history,Ajustes › Agentes: título de la sección con el historial de acciones de los agentes,Historial de l'agent,Historial del agente,Agent history
+sh.empty,Ajustes › Agentes › Historial: texto cuando aún no hay acciones,Encara no ha fet res.,Aún no ha hecho nada.,Nothing done yet.
+sh.how,Ajustes › Agentes › Historial vacío: explicación de cómo conectar un agente,Obre el Terminal amb Claude Code o Codex per connectar-ne un.,Abre el Terminal con Claude Code o Codex para conectar uno.,Open the Terminal with Claude Code or Codex to connect one.
+sh.setup,Ajustes › Agentes › Historial vacío: botón que abre el terminal para conectar un agente; máx. 24 caracteres,Connecta un agent,Conectar un agente,Connect an agent
+sh.you,Ajustes › Agentes › Historial: nombre del autor cuando la acción la hiciste tú; máx. 24 caracteres,tu,tú,you
+sh.ago,Ajustes › Agentes › Historial: hora relativa de cada acción; {0} = tiempo transcurrido (p. ej. 5 min),fa {0},hace {0},{0} ago
+sh.forget,Ajustes › Agentes › sección Permisos: botón rojo para olvidar los permisos y título de su tooltip; máx. 24 caracteres,Oblida els permisos,Olvidar permisos,Forget permissions
+sh.forget_tip,Ajustes › Agentes › botón Olvidar permisos: descripción del tooltip,Tots els agents hauran de tornar a demanar permís.,Todos los agentes tendrán que volver a pedir permiso.,Every agent will have to ask for permission again.
+sh.ask_title,"Diálogo de permiso de agente: título interno de la ventana (sin barra de título, no se ve en pantalla)",Permís per a un agent,Permiso para un agente,Agent permission
+sh.ask,Diálogo de permiso de agente › texto principal en negrita; {0} = nombre del agente,«{0}» vol controlar el servidor.,«{0}» quiere controlar el servidor.,"""{0}"" wants to control the server."
+sh.ask_what,"Diálogo de permiso de agente › explicación bajo el texto principal, seguida de las teclas Ctrl Shift F11","Podrà teclejar, moure el ratolí i veure la pantalla. Pots aturar-lo quan vulguis.","Podrá teclear, mover el ratón y ver la pantalla. Puedes pararlo cuando quieras.","It can type, move the mouse and see the screen. Stop it any time."
+sh.allow,Diálogo de permiso de agente › botón principal para permitir solo esta vez; máx. 24 caracteres,Permet ara,Permitir ahora,Allow now
+sh.always,Diálogo de permiso de agente › botón para permitir siempre a este agente; máx. 24 caracteres,Permet sempre,Permitir siempre,Always allow
+sh.deny,Diálogo de permiso de agente › botón rojo para denegar; máx. 24 caracteres,Denega,Denegar,Deny
+sh.other,Ajustes › Agentes › sección Privacidad: motivo por el que no se puede compartir el dongle con agentes (otro proceso lo usa),Un altre procés ja usa el dongle: els agents no es poden connectar.,Otro proceso ya usa el dongle: los agentes no pueden conectarse.,Another process already uses the dongle: agents can't connect.
+sh.err,Ajustes › Agentes › sección Privacidad: error al arrancar el servidor de agentes; {0} = mensaje de error,Els agents no funcionen aquí: {0},Los agentes no funcionan aquí: {0},Agents don't work here: {0}
+sh.off,Ajustes › Agentes › sección Privacidad: texto cuando esta ventana no comparte el dongle con agentes,Aquesta finestra no comparteix el dongle amb agents.,Esta ventana no comparte el dongle con agentes.,This window isn't sharing the dongle with agents.
+sh.ask_badge,Diálogo de permiso de agente › distintivo de aviso antes del texto principal; máx. 24 caracteres,Permís,Permiso,Permission
+# ---- Actualizaciones
+up.title,Ajustes › Info: título de la sección de versiones y actualizaciones; máx. 24 caracteres,Versions,Versiones,Versions
+up.current,Ajustes › Info › Versiones: versión de esta app; {0} = versión instalada del cliente,Aquest client: {0},Este cliente: {0},This client: {0}
+up.checking,Ajustes › Info › Versiones: texto con spinner mientras consulta GitHub,Mirant la darrera versió a GitHub...,Mirando la última versión en GitHub...,Checking the latest release on GitHub...
+up.never,Ajustes › Info › Versiones: texto atenuado cuando aún no se ha comprobado si hay versión nueva,Encara no s'ha comprovat.,Aún no se ha comprobado.,Not checked yet.
+up.failed,Ajustes › Info › Versiones: error en rojo al comprobar; {0} = motivo,No s'ha pogut comprovar: {0},No se ha podido comprobar: {0},Couldn't check: {0}
+up.uptodate,Ajustes › Info › Versiones: mensaje en verde cuando está al día; {0} = última versión publicada,Al dia (la darrera és {0}).,Al día (la última es {0}).,Up to date (latest is {0}).
+up.available,Ajustes › Info › Versiones: titular de versión nueva y título del tooltip del chip de la barra superior; {0} = versión nueva,RiotKVM {0} disponible,RiotKVM {0} disponible,RiotKVM {0} available
+up.chip,Barra superior › chip de aviso de nueva versión del cliente; {0} = versión nueva; máx. 24 caracteres,Nova versió {0},Nueva versión {0},New version {0}
+up.chip_d,Barra superior › chip de nueva versión: descripción del tooltip (al pulsar abre Ajustes › Info),Obre Ajustos › Info per actualitzar.,Abre Ajustes › Info para actualizar.,Opens Settings › Info to update.
+up.install,Ajustes › Info › Versiones: botón principal para actualizar (y título de su tooltip); máx. 24 caracteres,Actualitzar i reiniciar,Actualizar y reiniciar,Update and restart
+up.install_d,Ajustes › Info › botón Actualizar y reiniciar: descripción del tooltip,"Baixa i verifica la nova versió, substitueix l'app i la torna a obrir.","Descarga y verifica la nueva versión, sustituye la app y la vuelve a abrir.","Downloads and verifies the new version, replaces the app and reopens it."
+up.starting,Ajustes › Info › Versiones: estado inicial con spinner al empezar a instalar la actualización,Començant...,Empezando...,Starting...
+up.install_failed,Ajustes › Info › Versiones: error en rojo si falla la actualización; {0} = motivo,No s'ha pogut actualitzar: {0},No se ha podido actualizar: {0},Update failed: {0}
+up.no_asset,"Ajustes › Info › Versiones: motivo por el que no se actualiza sola (no hay paquete para este sistema), sobre el botón Abrir la descarga",La release no porta el paquet d'aquest sistema.,La release no trae el paquete de este sistema.,The release has no package for this system.
+up.no_sha,"Ajustes › Info › Versiones: motivo por el que no se actualiza sola (sin SHA-256 publicada), sobre el botón Abrir la descarga",El paquet no té suma SHA-256 publicada: no s'instal·la sol.,El paquete no tiene suma SHA-256 publicada: no se instala solo.,The package has no published SHA-256: it won't install by itself.
+up.manual,"Ajustes › Info › Versiones: motivo por el que no se actualiza sola (se instala a mano), sobre el botón Abrir la descarga",En aquest sistema s'instal·la a mà (paquet del sistema).,En este sistema se instala a mano (paquete del sistema).,On this system it's installed by hand (system package).
+up.open,Ajustes › Info › Versiones: botón que abre la página de descarga de la release; máx. 24 caracteres,Obrir la descàrrega,Abrir la descarga,Open the download
+up.fw_new,"Ajustes › Info › Versiones: línea de firmware nuevo; {0} = versión publicada, {1} = versión del dongle; «Dongle» = cajón Dongle",Firmware del dongle: {0} disponible (té {1}). Es grava a Dongle.,Firmware del dongle: {0} disponible (tiene {1}). Se flashea en Dongle.,Dongle firmware: {0} available (has {1}). Flash it in Dongle.
+up.fw_ok,Ajustes › Info › Versiones: línea en verde de firmware del dongle al día; {0} = versión publicada,Firmware del dongle al dia ({0}).,Firmware del dongle al día ({0}).,Dongle firmware up to date ({0}).
+up.fw_unknown,Ajustes › Info › Versiones: línea de firmware sin dongle conectado para comparar; {0} = versión publicada,Firmware publicat: {0} (connecta el dongle per comparar).,Firmware publicado: {0} (conecta el dongle para comparar).,Published firmware: {0} (connect the dongle to compare).
+up.fw_none,Ajustes › Info › Versiones: línea cuando la última release no incluye firmware,La darrera release no porta firmware.,La última release no trae firmware.,The latest release has no firmware.
+up.fw_chip,Barra superior › chip de aviso de firmware nuevo (y título de su tooltip); {0} = versión nueva; máx. 24 caracteres,Firmware {0},Firmware {0},Firmware {0}
+up.fw_chip_d,"Barra superior › chip de firmware: descripción del tooltip; {0} = versión del dongle, {1} = versión nueva; «Dongle» = cajón Dongle","Té {0}, hi ha la {1}. Es grava a Dongle.","Tiene {0}, hay la {1}. Se flashea en Dongle.",It has {0}; {1} is out. Flash it in Dongle.
+up.check,Ajustes › Info › Versiones: botón pequeño para comprobar ahora si hay versión nueva; máx. 24 caracteres,Comprovar ara,Comprobar ahora,Check now
+up.auto,Ajustes › Info › Versiones: casilla para comprobar al abrir la app y cada 6 horas,Mirar en obrir i cada 6 h,Mirar al abrir y cada 6 h,Check on open and every 6 h
+# ---- Modo de pruebas de textos
+dev.texts_reloaded,"Modo de pruebas RIOTKVM_GUI_TEXTS › barra de estado al recargar el CSV; {0} = ruta del fichero, {1} = claves leídas",textos recarregats de {0} ({1} claus),textos recargados de {0} ({1} claves),texts reloaded from {0} ({1} keys)
+dev.texts_error,"Modo de pruebas RIOTKVM_GUI_TEXTS › barra de estado (y stderr) si el CSV no es válido; {0} = ruta, {1} = línea y motivo",error a {0}: {1} (es mantenen els textos anteriors),error en {0}: {1} (se mantienen los textos anteriores),error in {0}: {1} (keeping the previous texts)

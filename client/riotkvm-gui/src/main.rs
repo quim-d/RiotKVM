@@ -92,11 +92,22 @@ struct Args {
     /// (pruebas) cierra tras N segundos
     #[arg(long)]
     exit_after: Option<f64>,
+    /// Escribe los textos de la GUI (CSV clave,contexto,ca,es,en; `-` = salida estándar) y sale. Para probar cambios
+    /// sin recompilar: editarlo y arrancar con RIOTKVM_GUI_TEXTS=FICHERO, que lo recarga al guardar
+    #[arg(long, value_name = "FICHERO")]
+    export_texts: Option<std::path::PathBuf>,
 }
 
 fn main() -> eframe::Result {
     riotkvm_core::config::adopt_legacy_env(); // DKVM_PORT, DKVM_LAYOUT... (nombre anterior) siguen valiendo
     let a = Args::parse();
+    if let Some(f) = &a.export_texts {
+        if let Err(e) = i18n::export(f) {
+            eprintln!("riotkvm-gui: no se pudo escribir {}: {e}", f.display());
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if a.video_list {
         print!("{}", riotkvm_video::diagnostic_report());
         return Ok(());

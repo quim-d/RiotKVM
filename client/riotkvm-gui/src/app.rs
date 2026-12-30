@@ -757,6 +757,15 @@ impl eframe::App for App {
         self.upload_video(&ctx);
         self.tools.tick(&ctx, self.drawer == Some(Drawer::Terminal));
         self.upd.tick(&ctx);
+        // RIOTKVM_GUI_TEXTS (pruebas de textos): recarga el CSV al guardarlo
+        if let Some(r) = crate::i18n::poll() {
+            match r {
+                Ok(m) => self.note(m, false),
+                Err(e) => self.note(e, true),
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(t("app.title").into()));
+            ctx.request_repaint();
+        }
         // RIOTKVM_GUI_SETTINGS / RIOTKVM_GUI_TOOLS (pruebas) o un .bin arrastrado: abren su panel
         if std::mem::take(&mut self.tools.open) {
             self.drawer = Some(Drawer::Tools);
