@@ -81,6 +81,8 @@ impl VideoCtl {
     }
 }
 
+/// Sin cuadros nuevos durante este tiempo, la capturadora se da por colgada y se reabre.
+const VIDEO_STALL: Duration = Duration::from_secs(3);
 /// Cuánto se ve un aviso en la barra de estado.
 const NOTE_FOR: Duration = Duration::from_secs(25);
 /// Cuánto se ve un error del dongle en la barra de estado.
@@ -171,6 +173,8 @@ pub struct App {
     age_ms: f32,
     age_end_ms: f32,
     last_arrived: Option<Instant>,
+    /// Último reinicio de la capturadora por quedarse sin cuadros (vigilante de `poll_video_source`).
+    video_kick: Instant,
     last_stat_log: Instant,
     dec_ms: f32,
     // entrada
@@ -255,6 +259,7 @@ impl App {
             age_ms: 0.0,
             age_end_ms: 0.0,
             last_arrived: None,
+            video_kick: Instant::now(),
             last_stat_log: Instant::now(),
             dec_ms: 0.0,
             mods_prev: egui::Modifiers::NONE,
@@ -391,6 +396,17 @@ impl App {
         // sin vídeo (error o dispositivo ausente): se vuelve a enumerar cada 4 s por si aparece
         if self.wants_rescan() && self.last_dev_refresh.elapsed() > DEV_RESCAN {
             self.refresh_devices();
+        }
+        // vigilante: una capturadora que deja de dar cuadros (otro programa la abrió, el driver se colgó) se reabre sola.
+        // Cada 5 s como mucho, para no pelearse con quien la tenga
+        if !matches!(self.video.source, Source::None | Source::Pattern) && self.switching.is_none() {
+            let stalled = self.last_arrived.is_some_and(|t| t.elapsed() > VIDEO_STALL);
+            if stalled && self.video_kick.elapsed() > VIDEO_STALL + Duration::from_secs(2) {
+                dlog!("vídeo sin cuadros {:.1} s: se reabre la capturadora", self.last_arrived.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0));
+                self.video_kick = Instant::now();
+                let m = self.video.mode.clone();
+                self.video.restart(m);
+            }
         }
         let done = match &self.switching {
             Some((_, _, rx)) => rx.try_recv().ok(),
