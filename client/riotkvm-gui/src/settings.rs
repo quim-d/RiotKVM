@@ -320,12 +320,7 @@ impl Settings {
         // las mismas tarjetas que el ratón: logo, nombre y por dónde salen los clics
         for o in TargetOs::ALL {
             let on = self.compat.os == Some(o);
-            let desc = match o {
-                TargetOs::Windows => t("os.win_d"),
-                TargetOs::Macos => t("os.mac_d"),
-                TargetOs::LinuxX11 => t("os.x11_d"),
-                TargetOs::LinuxWayland => t("os.wl_d"),
-            };
+            let desc = t(os_desc(o));
             let fill = if on { theme::over(k.surface, theme::tint(k.accent)) } else { k.surface };
             if kit::option_card(ui, on, k.accent, o.label(), desc, |ui| {
                 let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
@@ -615,6 +610,17 @@ pub fn repo_link(ui: &mut egui::Ui) {
     ui.hyperlink_to(format!("github.com/{}", riotkvm_flash::release::REPO), &url).on_hover_text(url);
 }
 
+/// Explicación de cada sistema del servidor (por dónde salen los clics): clave de `i18n`. La usan las tarjetas de
+/// Ajustes y las explicaciones del selector de la barra superior.
+pub fn os_desc(o: TargetOs) -> &'static str {
+    match o {
+        TargetOs::Windows => "os.win_d",
+        TargetOs::Macos => "os.mac_d",
+        TargetOs::LinuxX11 => "os.x11_d",
+        TargetOs::LinuxWayland => "os.wl_d",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -645,3 +651,4 @@ mod tests {
         assert_eq!((l.led, l.rgb, l.bright), (Led::Off, [1, 2, 3], 9), "volver a Color recupera el último color");
     }
 }
+

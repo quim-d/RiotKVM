@@ -120,6 +120,16 @@ fn save_video_mode(w: u32, h: u32, fps: u32) {
     }
 }
 
+/// Cuánto se ve un aviso en la barra de estado.
+const NOTE_FOR: Duration = Duration::from_secs(25);
+/// Cuánto se ve un error del dongle en la barra de estado.
+const DEV_ERR_FOR: Duration = Duration::from_secs(6);
+/// Sin vídeo, cada cuánto se vuelven a enumerar las capturadoras por si aparece una.
+const DEV_RESCAN: Duration = Duration::from_secs(4);
+/// Repintado de fondo sin nada que esperar: lo que cambia por sí solo (enlace, vídeo, agentes, terminal) ya despierta
+/// la ventana; esto solo recoge lo que se escape.
+const IDLE_TICK: Duration = Duration::from_secs(1);
+
 /// Textos de más de esto piden confirmación antes de teclearse (configurable: "confirmar siempre").
 const CONFIRM_OVER: usize = 500;
 
@@ -492,7 +502,7 @@ impl App {
             }
         }
         // sin vídeo (error o dispositivo ausente): se vuelve a enumerar cada 4 s por si aparece
-        if self.dev_rx.is_none() && self.switching.is_none() && self.last_dev_refresh.elapsed() > Duration::from_secs(4) && (self.video.latest.error().is_some() || self.devices.is_empty()) {
+        if self.wants_rescan() && self.last_dev_refresh.elapsed() > DEV_RESCAN {
             self.refresh_devices();
         }
         let done = match &self.switching {
@@ -512,6 +522,29 @@ impl App {
                 self.video.switch(src, desc, mode);
             }
         }
+    }
+
+    /// Sin vídeo (error o ningún dispositivo) y sin enumeración ni cambio de fuente en curso.
+    fn wants_rescan(&self) -> bool {
+        self.dev_rx.is_none() && self.switching.is_none() && (self.video.latest.has_error() || self.devices.is_empty())
+    }
+
+    /// Cuándo hay que volver a pintar aunque no pase nada: el próximo plazo que vence (un aviso o un error que se
+    /// borran, la siguiente enumeración de capturadoras, la captura o salida automáticas) o [`IDLE_TICK`].
+    fn next_wake(&self) -> Duration {
+        let left = |at: Instant, d: Duration| d.checked_sub(at.elapsed());
+        // vencido = ya (cero)
+        let due = |at: Instant, d: Duration| Some(left(at, d).unwrap_or_default());
+        let deadlines = [
+            Some(IDLE_TICK),
+            self.note.as_ref().and_then(|n| left(n.1, NOTE_FOR)),
+            self.dev_err.as_ref().and_then(|e| left(e.1, DEV_ERR_FOR)),
+            self.wants_rescan().then(|| due(self.last_dev_refresh, DEV_RESCAN)).flatten(),
+            self.opts.shot.as_ref().filter(|_| !self.shot_done).and_then(|(d, _)| due(self.started, *d)),
+            self.opts.exit_after.and_then(|d| due(self.started, d)),
+        ];
+        // un pelín después del plazo, para que al despertar ya haya vencido
+        deadlines.into_iter().flatten().min().unwrap_or(IDLE_TICK) + Duration::from_millis(5)
     }
 
     fn note(&mut self, msg: impl Into<String>, err: bool) {
@@ -1093,7 +1126,7 @@ impl eframe::App for App {
             self.last_stat_log = Instant::now();
             dlog!("stats vídeo: {:.0} fps edad {:.1}→{:.1} ms dec {:.1} ms | hook_vio={} BLE {:?}", self.fps, self.age_ms, self.age_end_ms, self.dec_ms, dlog::HOOK_SEEN.load(Relaxed), riotkvm_core::latency::snapshot());
         }
-        ctx.request_repaint_after(Duration::from_millis(200)); // refresco de la barra aunque no haya vídeo
+        ctx.request_repaint_after(self.next_wake());
     }
 
     fn on_exit(&mut self) {
@@ -1185,16 +1218,6 @@ const BLACK_WARN: Duration = Duration::from_secs(3);
 
 const ESC_KEYS: &[&str] = &["Ctrl", "Shift", "F12"];
 const STOP_KEYS: &[&str] = &["Ctrl", "Shift", "F11"];
-
-/// Explicación de cada sistema del servidor (por dónde salen los clics).
-fn os_desc(o: TargetOs) -> &'static str {
-    match o {
-        TargetOs::Windows => "os.win_d",
-        TargetOs::Macos => "os.mac_d",
-        TargetOs::LinuxX11 => "os.x11_d",
-        TargetOs::LinuxWayland => "os.wl_d",
-    }
-}
 
 /// Qué enseña la pestaña encima del vídeo.
 struct TabInfo {
@@ -1418,7 +1441,7 @@ impl App {
                         let (picked, resps) = kit::seg_compact(ui, &os_items, os_now.and_then(|o| TargetOs::ALL.iter().position(|&x| x == o)));
                         for (i, r) in resps.into_iter().enumerate() {
                             let o = TargetOs::ALL[i];
-                            kit::tip(r, &tf!("os.tip_t", o.label()), t(os_desc(o)), &[], "");
+                            kit::tip(r, &tf!("os.tip_t", o.label()), t(crate::settings::os_desc(o)), &[], "");
                         }
                         if let Some(i) = picked {
                             if let Some(ch) = self.settings.pick_os(TargetOs::ALL[i]) {
@@ -1739,7 +1762,7 @@ impl App {
                             kit::warn_badge(ui, t("bar.bios"));
                         }
                         if self.insecure {
-                            kit::warn_badge_tip(ui, t("st.insecure"), t("st.insecure_tip"));
+                            kit::warn_badge(ui, t("st.insecure")).on_hover_text(t("st.insecure_tip"));
                         }
                         ui.add_space(6.0);
                         // luces del teclado del servidor: encendida = rellena; apagada = solo el contorno, legible
@@ -1794,13 +1817,13 @@ impl App {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some((m, at)) = &self.dev_err {
-                            if at.elapsed() < Duration::from_secs(6) {
+                            if at.elapsed() < DEV_ERR_FOR {
                                 ui.label(egui::RichText::new(m.as_str()).size(12.0).color(k.err));
                                 return;
                             }
                         }
                         if let Some((m, at, err)) = &self.note {
-                            if at.elapsed() < Duration::from_secs(25) {
+                            if at.elapsed() < NOTE_FOR {
                                 let (r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                                 ui.label(egui::RichText::new(m.as_str()).size(12.0).color(if *err { k.ink } else { k.ok }));
                                 kit::dot(ui.painter(), r.center(), if *err { k.warn_fill } else { k.ok }, true);
