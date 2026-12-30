@@ -122,7 +122,7 @@ pub fn run(name: &str, mode: &Mode, latest: &Latest) -> Result<(), String> {
     latest.set_info(format!("ffmpeg {} {}x{}@{}", mode.format, w, h, mode.fps));
     let mut seq = 0u64;
     while !latest.stopped() {
-        let mut rgba = vec![0u8; w * h * 4];
+        let mut rgba = latest.buffer(w * h * 4); // `read_exact` lo llena entero
         latest.set_child_cpu(crate::stats::cpu_child(&pipe.child));
         pipe.read_frame(&mut rgba).map_err(|e| format!("ffmpeg terminó o no entrega cuadros: {e}"))?;
         latest.publish(Frame { w: w as u32, h: h as u32, rgba, seq, arrived: Instant::now(), decode: Duration::ZERO });

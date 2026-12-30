@@ -45,7 +45,16 @@ pub struct Latest {
     child_cpu: Mutex<f64>,
     notify: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     tap: Mutex<Option<Arc<shot::Tap>>>,
+    /// Búferes RGBA ya usados (cuadros descartados o devueltos por el consumidor con [`Latest::recycle`]): el productor
+    /// los reutiliza con [`Latest::buffer`] y no reserva ~3,7 MB nuevos por cuadro a 720p (8 MB a 1080p).
+    pool: Mutex<Vec<Vec<u8>>>,
+    /// El productor pide búferes a la reserva: si no (macOS, donde AVFoundation entrega cada cuadro en un `Vec` propio),
+    /// `recycle` no guarda nada para no retener memoria que nadie va a reutilizar.
+    pooling: AtomicBool,
 }
+
+/// Búferes guardados como mucho en la reserva (uno en uso por el productor, otro en la ranura y otro en la GUI bastan).
+const POOL_MAX: usize = 3;
 
 impl Latest {
     pub fn new() -> Arc<Latest> {
@@ -63,13 +72,41 @@ impl Latest {
         if let Ok(mut e) = self.err.try_lock() {
             *e = None; // hay cuadros: el error anterior (reintento) ya no aplica
         }
-        if g.replace(f).is_some() {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-        }
+        let old = g.replace(f);
         self.cv.notify_one();
         drop(g);
+        if let Some(old) = old {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.recycle(old.rgba);
+        }
         if let Some(n) = self.notify.lock().unwrap().as_ref() {
             n();
+        }
+    }
+    /// Búfer de `len` bytes para el siguiente cuadro: uno de la reserva si lo hay (con el contenido de un cuadro anterior:
+    /// el productor tiene que escribirlo entero) o uno nuevo a ceros.
+    pub fn buffer(&self, len: usize) -> Vec<u8> {
+        self.pooling.store(true, Ordering::Relaxed);
+        let reused = {
+            let mut p = self.pool.lock().unwrap();
+            p.iter().position(|v| v.capacity() >= len).map(|i| p.swap_remove(i))
+        };
+        match reused {
+            Some(mut v) => {
+                v.resize(len, 0); // sin reserva: la capacidad ya alcanza
+                v
+            }
+            None => vec![0u8; len],
+        }
+    }
+    /// Devuelve a la reserva el búfer de un cuadro ya consumido (la reserva está acotada: lo que sobra se libera).
+    pub fn recycle(&self, v: Vec<u8>) {
+        if v.capacity() == 0 || !self.pooling.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut p = self.pool.lock().unwrap();
+        if p.len() < POOL_MAX {
+            p.push(v);
         }
     }
     /// Se llama tras cada cuadro publicado (la GUI pide repintado).
@@ -498,5 +535,42 @@ mod source_tests {
         // un modo raro: el más parecido
         assert_eq!(pick_mode((1600, 900, 60), &usb), Some((1280, 720, 60)));
         assert_eq!(pick_mode((1280, 720, 60), &[]), None);
+    }
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::*;
+
+    fn frame(rgba: Vec<u8>, seq: u64) -> Frame {
+        Frame { w: 2, h: 2, rgba, seq, arrived: Instant::now(), decode: Duration::ZERO }
+    }
+
+    #[test]
+    fn buffers_come_back_from_consumer_and_dropped_frames() {
+        let l = Latest::new();
+        let a = l.buffer(16);
+        let pa = a.as_ptr();
+        l.publish(frame(a, 0));
+        let b = l.buffer(16);
+        let pb = b.as_ptr();
+        l.publish(frame(b, 1)); // descarta el cuadro 0: su búfer vuelve a la reserva
+        assert_eq!(l.buffer(16).as_ptr(), pa, "el búfer del cuadro descartado se reutiliza");
+        let f = l.take().unwrap();
+        assert_eq!(f.seq, 1);
+        l.recycle(f.rgba);
+        let c = l.buffer(8);
+        assert_eq!((c.as_ptr(), c.len()), (pb, 8), "el devuelto por el consumidor también, con la longitud pedida");
+        for _ in 0..10 {
+            l.recycle(vec![0u8; 16]);
+        }
+        assert!(l.pool.lock().unwrap().len() <= POOL_MAX, "la reserva está acotada");
+    }
+
+    #[test]
+    fn recycle_keeps_nothing_if_the_producer_never_asks() {
+        let l = Latest::new();
+        l.recycle(vec![0u8; 16]); // p. ej. macOS: AVFoundation trae su propio Vec por cuadro
+        assert!(l.pool.lock().unwrap().is_empty());
     }
 }

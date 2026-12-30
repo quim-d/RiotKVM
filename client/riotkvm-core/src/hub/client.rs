@@ -57,7 +57,7 @@ pub fn connect(dir: Option<&Path>, who: &Who) -> Result<Option<HubTransport>> {
         w: BufWriter::new(s),
         name: "hub".into(),
         info: HubInfo { host: String::new(), version: String::new(), pid: 0, clients: 0 },
-        trace: Arc::new(Trace::new(200_000)),
+        trace: Arc::new(Trace::new(Trace::CAP)),
     };
     let v = t.call(json!({ "op": "hello", "v": super::VERSION, "token": token, "name": who.name, "pid": std::process::id() }), Duration::from_secs(5))?;
     t.info = HubInfo {

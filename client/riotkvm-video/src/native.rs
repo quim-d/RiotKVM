@@ -140,7 +140,7 @@ fn run_inner(name: Option<&str>, index: Option<usize>, mode: &Mode, latest: &Lat
         let t = Instant::now();
         // el MS2109 a veces entrega cuadros vacíos/corruptos (p. ej. al pedir 1080p60): se saltan
         let rgba = if buf.source_frame_format() == FrameFormat::MJPEG {
-            match decode_mjpeg(buf.buffer(), fast) {
+            match decode_mjpeg_with(buf.buffer(), fast, |n| latest.buffer(n)) {
                 Ok((px, dw, dh)) => {
                     w = dw;
                     h = dh;
@@ -156,8 +156,9 @@ fn run_inner(name: Option<&str>, index: Option<usize>, mode: &Mode, latest: &Lat
                 }
             }
         } else {
-            let mut rgba = vec![0u8; (w * h * 4) as usize];
+            let mut rgba = latest.buffer((w * h * 4) as usize); // la decodificación lo escribe entero
             if let Err(e) = buf.decode_image_to_buffer::<RgbAFormat>(&mut rgba) {
+                latest.recycle(rgba);
                 bad += 1;
                 latest.set_info(format!("nokhwa: {bad} cuadros corruptos descartados ({e})"));
                 if bad > 30 && seq == 0 {
@@ -253,6 +254,12 @@ fn open_camera(idx: usize, mode: &Mode) -> Result<Camera, String> {
 /// MJPEG -> RGBA directo con libjpeg-turbo (mozjpeg): sin pasar por RGB888 ni la conversión de nokhwa.
 /// `fast`: DCT rápida y sin "fancy upsampling" (algo de color en los bordes a cambio de ~15-20 % de CPU).
 pub fn decode_mjpeg(data: &[u8], fast: bool) -> Result<(Vec<u8>, u32, u32), String> {
+    decode_mjpeg_with(data, fast, |n| vec![0u8; n])
+}
+
+/// Como [`decode_mjpeg`], pero el búfer de salida (`w*h*4` bytes, se sobrescribe entero) lo da `alloc`: así el bucle de
+/// captura reutiliza los de [`Latest::buffer`](crate::Latest::buffer) en vez de reservar uno por cuadro.
+pub fn decode_mjpeg_with(data: &[u8], fast: bool, alloc: impl FnOnce(usize) -> Vec<u8>) -> Result<(Vec<u8>, u32, u32), String> {
     let mut d = mozjpeg::Decompress::new_mem(data).map_err(|e| e.to_string())?;
     if fast {
         d.dct_method(mozjpeg::DctMethod::IntegerFast);
@@ -261,7 +268,7 @@ pub fn decode_mjpeg(data: &[u8], fast: bool) -> Result<(Vec<u8>, u32, u32), Stri
     }
     let (w, h) = (d.width(), d.height());
     let mut st = d.rgba().map_err(|e| e.to_string())?;
-    let mut out = vec![0u8; w * h * 4];
+    let mut out = alloc(w * h * 4);
     st.read_scanlines_into::<u8>(&mut out).map_err(|e| e.to_string())?;
     st.finish().map_err(|e| e.to_string())?;
     Ok((out, w as u32, h as u32))

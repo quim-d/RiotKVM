@@ -76,6 +76,11 @@ pub struct Trace {
 }
 
 impl Trace {
+    /// Muestras que guardan los transportes de una sesión (anillo: se olvidan las más antiguas). Con ~100 bytes por
+    /// muestra son ~2 MB como mucho; antes eran 200 000 (~20 MB en una sesión larga de BLE). El resumen sigue contando
+    /// todas las órdenes (`count`), pero las latencias y el CSV de `--trace` solo cubren las últimas `CAP`.
+    pub const CAP: usize = 20_000;
+
     pub fn new(cap: usize) -> Trace {
         Trace {
             epoch: Instant::now(),

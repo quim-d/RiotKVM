@@ -77,7 +77,7 @@ pub fn run_for(mode: &Mode, latest: &Latest, dur: Duration) -> Result<(), String
     // (pruebas) RIOTKVM_PATTERN=black: señal sin imagen, como una BIOS que la capturadora no muestra
     let black = std::env::var("RIOTKVM_PATTERN").is_ok_and(|v| v == "black");
     while !latest.stopped() && Instant::now() < end {
-        let mut rgba = vec![0u8; w * h * 4];
+        let mut rgba = latest.buffer(w * h * 4); // `render` y el relleno negro escriben todos los píxeles
         if black {
             rgba.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[6, 6, 6, 255]));
         } else {

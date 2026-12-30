@@ -193,6 +193,9 @@ pub struct App {
     video: VideoCtl,
     opts: Options,
     tex: Option<TextureHandle>,
+    /// Última imagen entregada a la textura del vídeo: cuando egui ya la ha subido a la GPU vuelve a ser solo nuestra y su
+    /// `Vec<Color32>` se reutiliza para el cuadro siguiente (sin reservar ~3,7 MB por cuadro a 720p).
+    vimg: Option<Arc<egui::ColorImage>>,
     vsize: (u32, u32),
     /// Zona del vídeo con imagen (sin franjas negras): el ratón absoluto se reparte sobre ella.
     area: riotkvm_video::bars::Area,
@@ -329,6 +332,7 @@ impl App {
             video,
             opts,
             tex: None,
+            vimg: None,
             vsize: (0, 0),
             area: [0, 0, 0, 0],
             area_seen: (None, Instant::now()),
@@ -727,10 +731,16 @@ impl App {
                 self.black_since = None;
             }
         }
-        // RGBA -> Color32: Color32 va alineado a 4 y el Vec<u8> a 1, así que no se puede reinterpretar el búfer: se copia
-        // una vez (con alfa 255, premultiplicado = sin premultiplicar)
-        let pixels: Vec<Color32> = bytemuck::pod_collect_to_vec(&rgba);
-        let img = egui::ColorImage::new([w as usize, h as usize], pixels);
+        // RGBA -> Color32 (con alfa 255, premultiplicado = sin premultiplicar). `Color32` va alineado a 4 y el `Vec<u8>` a 1,
+        // así que no se puede reinterpretar el búfer: se copia (un memcpy) en el `Vec<Color32>` de la imagen anterior si
+        // egui ya la soltó, y el RGBA vuelve al productor para el cuadro siguiente. En régimen: ninguna reserva por cuadro.
+        let n = w as usize * h as usize;
+        let mut pixels = self.vimg.take().and_then(|a| Arc::try_unwrap(a).ok()).map(|i| i.pixels).unwrap_or_default();
+        pixels.resize(n, Color32::TRANSPARENT);
+        bytemuck::cast_slice_mut::<Color32, u8>(&mut pixels).copy_from_slice(&rgba[..n * 4]);
+        self.video.latest.recycle(rgba);
+        let img = Arc::new(egui::ColorImage::new([w as usize, h as usize], pixels));
+        self.vimg = Some(img.clone());
         match &mut self.tex {
             // mismo tamaño: se actualiza la textura que ya hay en la GPU en vez de crear otra
             Some(t) if t.size() == [w as usize, h as usize] => t.set_partial([0, 0], img, TextureOptions::LINEAR),

@@ -84,7 +84,7 @@ impl MockTransport {
             echo: None,
             latency: Duration::ZERO,
             pending_err: None,
-            trace: Arc::new(Trace::new(200_000)),
+            trace: Arc::new(Trace::new(Trace::CAP)),
             opened: true,
         }
     }

@@ -71,6 +71,10 @@ pub struct Terminal {
 pub const FONT: f32 = 13.0;
 pub const FONT_MIN: f32 = 8.0;
 pub const FONT_MAX: f32 = 32.0;
+/// Líneas de historial por terminal (alacritty trae 10 000). Cada línea guarda una celda de ~24 bytes por columna: con
+/// 200 columnas son ~4,8 KB, así que 10 000 líneas llegaban a ~48 MB por pestaña en una sesión larga; 5 000 (~24 MB)
+/// sigue cubriendo con holgura un arranque, un `dmesg` o un log de instalación.
+pub const SCROLLBACK: usize = 5_000;
 
 impl Terminal {
     pub fn spawn(ctx: &egui::Context, launch: &Launch) -> std::io::Result<Terminal> {
@@ -89,7 +93,7 @@ impl Terminal {
         };
         let ws = WindowSize { num_lines: rows as u16, num_cols: cols as u16, cell_width: 8, cell_height: 16 };
         let pty = tty::new(&opts, ws, 0)?;
-        let term = Arc::new(FairMutex::new(ATerm::new(Config::default(), &TermSize::new(cols, rows), proxy.clone())));
+        let term = Arc::new(FairMutex::new(ATerm::new(Config { scrolling_history: SCROLLBACK, ..Config::default() }, &TermSize::new(cols, rows), proxy.clone())));
         let el = EventLoop::new(term.clone(), proxy, pty, true, false)?;
         let notifier = Notifier(el.channel());
         el.spawn();

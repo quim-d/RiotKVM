@@ -176,7 +176,7 @@ impl BleTransport {
             state: Mutex::new(LinkState::Searching),
             pending_err: Mutex::new(None),
             events: Mutex::new(VecDeque::new()),
-            trace: Arc::new(Trace::new(200_000)),
+            trace: Arc::new(Trace::new(Trace::CAP)),
         });
         let (sh, o, tx2) = (shared.clone(), opts.clone(), tx.clone());
         let join = std::thread::Builder::new()
