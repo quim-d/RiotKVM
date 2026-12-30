@@ -14,13 +14,8 @@ pub const MOD_RSHIFT: u8 = 0x20;
 pub const MOD_RALT: u8 = 0x40;
 pub const MOD_RGUI: u8 = 0x80;
 
-struct Names {
-    ordered: Vec<(String, u16)>,
-    map: HashMap<String, u16>,
-}
-
-fn names() -> &'static Names {
-    static N: OnceLock<Names> = OnceLock::new();
+fn names() -> &'static HashMap<String, u16> {
+    static N: OnceLock<HashMap<String, u16>> = OnceLock::new();
     N.get_or_init(|| {
         let mut v: Vec<(String, u16)> = Vec::new();
         let fixed: &[(&str, u16)] = &[
@@ -50,26 +45,12 @@ fn names() -> &'static Names {
         for i in 13..=24u16 {
             v.push((format!("f{i}"), 0x68 + i - 13));
         }
-        let map = v.iter().cloned().collect();
-        Names { ordered: v, map }
+        v.into_iter().collect()
     })
 }
 
 pub fn lookup(name: &str) -> Option<u16> {
-    names().map.get(name).copied()
-}
-
-pub fn usage_name(usage: u16) -> String {
-    names()
-        .ordered
-        .iter()
-        .find(|(_, u)| *u == usage)
-        .map(|(n, _)| n.clone())
-        .unwrap_or_else(|| format!("0x{usage:02X}"))
-}
-
-pub fn is_modifier(usage: u16) -> bool {
-    (0xE0..=0xE7).contains(&usage)
+    names().get(name).copied()
 }
 
 /// Máscara de modificadores -> usos 0xE0..0xE7 (de menor a mayor bit).

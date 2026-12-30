@@ -180,10 +180,6 @@ impl BleCtl {
     pub fn auto(&self) {
         self.set_prefs(Prefs::default());
     }
-    /// Suelta el enlace y vuelve a elegir con lo mismo.
-    pub fn kick(&self) {
-        self.gen.fetch_add(1, Ordering::SeqCst);
-    }
     fn generation(&self) -> u64 {
         self.gen.load(Ordering::SeqCst)
     }

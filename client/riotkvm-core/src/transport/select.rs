@@ -146,10 +146,6 @@ pub fn ble_connector() -> Result<Box<dyn super::ble::GattConnector>> {
 }
 
 /// BLE real, sin esperar enlace (GUI): el estado se sigue con `link_state`/`poll_events`.
-pub fn spawn_ble() -> Result<BleTransport> {
-    spawn_ble_with(ble_options())
-}
-
 pub fn spawn_ble_with(opts: BleOptions) -> Result<BleTransport> {
     Ok(BleTransport::spawn(ble_connector()?, Box::new(BleV1::new()), opts))
 }

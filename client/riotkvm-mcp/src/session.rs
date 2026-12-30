@@ -55,7 +55,7 @@ pub const RAW_ALLOWED: [&str; 13] = ["kd", "ku", "kall", "mm", "ma", "mbr", "mba
 
 /// Variable `RIOTKVM_MCP_<name>`, o la vieja `DKVM_MCP_<name>` como alias.
 pub fn env(name: &str) -> Option<String> {
-    std::env::var(format!("RIOTKVM_MCP_{name}")).ok().or_else(|| std::env::var(format!("DKVM_MCP_{name}")).ok()).filter(|v| !v.is_empty())
+    riotkvm_core::config::env(&format!("MCP_{name}")).filter(|v| !v.is_empty())
 }
 
 /// Fichero de bloqueo: una sola instancia de `riotkvm-mcp` usa el dongle a la vez (S3).
