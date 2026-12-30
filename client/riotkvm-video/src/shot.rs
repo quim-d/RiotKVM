@@ -80,33 +80,10 @@ pub fn encode(f: &Frame, o: &ShotOpts) -> Result<Shot> {
         rgb.write_to(&mut buf, image::ImageFormat::Png).map_err(|e| bad(e.to_string()))?;
         "image/png"
     } else {
-        let (w, h) = rgb.dimensions();
-        *buf.get_mut() = jpeg(rgb.as_raw(), w, h, o.quality).map_err(bad)?;
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, o.quality).encode_image(&rgb).map_err(|e| bad(e.to_string()))?;
         "image/jpeg"
     };
     Ok(Shot { mime: mime.into(), data: buf.into_inner(), size: rgb.dimensions(), source: (sw, sh), seq: f.seq, age_ms: f.arrived.elapsed().as_millis() as u64, desc: String::new(), black })
-}
-
-/// RGB888 -> JPEG con mozjpeg, el mismo códec que decodifica el vídeo (así no hace falta un segundo códec JPEG solo
-/// para las capturas). Con los ajustes de libjpeg v6 (tablas estándar, línea base, sin trellis) y 4:4:4, que es lo que
-/// hacía el codificador de `image`: misma calidad para el mismo `quality`; los Huffman optimizados solo lo encogen.
-fn jpeg(rgb: &[u8], w: u32, h: u32, quality: u8) -> std::result::Result<Vec<u8>, String> {
-    // mozjpeg informa de los errores con un pánico (ver `mozjpeg::Compress::new`)
-    let r = std::panic::catch_unwind(|| -> std::io::Result<Vec<u8>> {
-        let mut c = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_RGB);
-        c.set_fastest_defaults();
-        c.set_size(w as usize, h as usize);
-        c.set_quality(quality.clamp(1, 100) as f32);
-        c.set_chroma_sampling_pixel_sizes((1, 1), (1, 1));
-        c.set_optimize_coding(true);
-        let mut s = c.start_compress(Vec::with_capacity(rgb.len() / 8))?;
-        s.write_scanlines(rgb)?;
-        s.finish()
-    });
-    match r {
-        Ok(r) => r.map_err(|e| format!("JPEG: {e}")),
-        Err(_) => Err("JPEG: el codificador falló".into()),
-    }
 }
 
 const GW: usize = 64;
@@ -313,44 +290,6 @@ mod tests {
         assert_eq!((s.size, s.source, s.seq), ((320, 180), (640, 360), 9));
         assert_eq!(&s.data[..2], &[0xFF, 0xD8]);
         assert!(s.age_ms < 1000);
-    }
-
-    /// La captura JPEG con mozjpeg sale como con el codificador de `image` de antes: mismo tamaño de imagen, la misma
-    /// calidad (PSNR contra el original) y casi los mismos píxeles, en una pantalla con barras, rejilla y «texto».
-    #[test]
-    fn jpeg_de_mozjpeg_igual_que_el_de_image() {
-        let (w, h) = (1280usize, 720usize);
-        let mut rgba = crate::pattern::background(w, h);
-        crate::pattern::overlay(&mut rgba, w, h, 12345);
-        // «texto»: trazos finos de alto contraste en la mitad de abajo (lo que más sufre en JPEG)
-        let mut seed = 0x2545_F491u32;
-        for y in (h / 2..h - 40).step_by(14) {
-            for x in 40..w - 40 {
-                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
-                if seed >> 29 == 0 {
-                    for dy in 0..9 {
-                        rgba[((y + dy) * w + x) * 4..][..3].fill(250);
-                    }
-                }
-            }
-        }
-        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
-        let psnr = |jpg: &[u8]| {
-            let (out, dw, dh) = crate::native::decode_mjpeg(jpg, false).unwrap();
-            assert_eq!((dw as usize, dh as usize), (w, h));
-            let se: f64 = out.chunks_exact(4).zip(rgb.chunks_exact(3)).flat_map(|(a, b)| (0..3).map(move |i| (a[i] as f64 - b[i] as f64).powi(2))).sum();
-            (10.0 * (255.0f64.powi(2) / (se / (w * h * 3) as f64)).log10(), out)
-        };
-        for q in [50u8, 75, 90] {
-            let new = jpeg(&rgb, w as u32, h as u32, q).unwrap();
-            let mut old = Vec::new();
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut old, q).encode(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8).unwrap();
-            let ((pn, dn), (po, dold)) = (psnr(&new), psnr(&old));
-            let mad = dn.iter().zip(&dold).map(|(a, b)| (*a as i32 - *b as i32).unsigned_abs() as f64).sum::<f64>() / dn.len() as f64;
-            println!("q{q}: mozjpeg {} B {pn:.2} dB · image {} B {po:.2} dB · diferencia media {mad:.3}", new.len(), old.len());
-            assert!(pn >= po - 0.25, "q{q}: mozjpeg {pn:.2} dB, image {po:.2} dB");
-            assert!(mad < 1.0, "q{q}: los píxeles difieren de media {mad:.3}");
-        }
     }
 
     #[test]
