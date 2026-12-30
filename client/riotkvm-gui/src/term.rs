@@ -142,10 +142,10 @@ impl Terminal {
                     };
                     self.write(f(Rgb { r: c.r(), g: c.g(), b: c.b() }));
                 }
-                TEvent::ChildExit(st) => self.exited = Some(st.code().map(|c| format!("código {c}")).unwrap_or_else(|| "terminado".into())),
+                TEvent::ChildExit(st) => self.exited = Some(st.code().map(|c| crate::tf!("tm.exit_code", c)).unwrap_or_else(|| crate::i18n::t("tm.exit_done").into())),
                 TEvent::Exit => {
                     if self.exited.is_none() {
-                        self.exited = Some("terminado".into());
+                        self.exited = Some(crate::i18n::t("tm.exit_done").into());
                     }
                 }
                 _ => {}

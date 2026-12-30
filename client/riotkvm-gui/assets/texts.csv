@@ -101,6 +101,7 @@ keys.system,Paleta Enviar teclas › lista de combinaciones: encabezado del grup
 keys.fn,Paleta Enviar teclas › lista de combinaciones: encabezado del grupo de teclas de función / BIOS,Funcions / BIOS,Funciones / BIOS,Function keys / BIOS
 keys.stop,Paleta Enviar teclas › fila de repetición: botón rojo para parar la repetición en curso; corto,Atura,Parar,Stop
 keys.start_repeat,Paleta Enviar teclas › fila de repetición: botón para empezar a repetir la tecla (y título de su tooltip); corto,Repeteix,Repetir,Repeat
+keys.tty,Paleta Enviar teclas › encabezado del grupo de combinaciones para cambiar de consola en Linux (Ctrl+Alt+F1…),Linux TTY,Linux TTY,Linux TTY
 Ctrl+Alt+Supr / Del,Paleta Enviar teclas › grupos Sistema y Linux TTY: nombre de la combinación Ctrl+Alt+Supr (se dibuja como teclas separadas por + y /),Ctrl+Alt+Supr / Del,Ctrl+Alt+Supr / Del,Ctrl+Alt+Del
 Impr Pant,Paleta Enviar teclas › grupo Sistema: nombre de la tecla Imprimir pantalla (se dibuja como tecla),Impr Pant,Impr Pant,Print Screen
 Alt+SysRq (luego la tecla de orden),"Paleta Enviar teclas › grupo Sistema: combinación Alt+SysRq de Linux, tras la que se pulsa la tecla de orden (se dibuja como teclas)",Alt+SysRq (després la tecla d'ordre),Alt+SysRq (luego la tecla de orden),Alt+SysRq (then the command key)
@@ -155,6 +156,7 @@ sent: keys {6} · clicks {7} · moves {8} · err {9} · hook {10} (saw {11})"
 bar.ev_write,Barra de estado › tooltip de estadísticas: etiqueta de la línea de latencia evento→escritura BLE (p50/p99); máx. 112 caracteres,esdeveniment→write,evento→write,event→write
 bar.cancel_esc,Barra de estado › botón pequeño: cancela el trabajo en curso (pegar/repetir); máx. 24 caracteres recomendado,Cancel·la (Esc),Cancelar (Esc),Cancel (Esc)
 bar.ping,Barra de estado › texto junto a resolución y fps: tiempo de ida y vuelta del enlace; {0} = milisegundos,enllaç {0} ms,enlace {0} ms,link {0} ms
+bar.errs,"Barra de estado › contador rojo de errores del dongle, solo si hay alguno; {0} = número de errores; muy corto",err {0},err {0},err {0}
 st.insecure,"Barra de estado › chip de aviso: dongle con firmware sin cifrado; corto, máx. 112 caracteres",sense xifrar,sin cifrar,unencrypted
 st.insecure_tip,Barra de estado › tooltip del chip «sin cifrar»: explica el riesgo y pide actualizar el firmware,El dongle té firmware anterior a 1.5.0: qualsevol a prop pot teclejar. Actualitza'l.,El dongle tiene firmware anterior a 1.5.0: cualquiera cerca podría teclear. Actualízalo.,The dongle runs firmware older than 1.5.0: anyone nearby could type. Update it.
 st.chain_t,Barra de estado › tooltip de la cadena mac·BLE·usb·hid·hdmi: título,Cadena d'enllaç,Cadena de enlace,Link chain
@@ -179,6 +181,7 @@ n.mouse_auto_bios,Barra de estado › aviso: en modo automático se detecta la B
 n.mouse_auto_abs,Barra de estado › aviso: en modo automático se sale de la BIOS y el ratón vuelve a absoluto,fora de la BIOS: el ratolí torna a absolut,fuera de la BIOS: el ratón vuelve a absoluto,out of the BIOS: mouse back to absolute
 job.paste,"Barra de estado › etiqueta del trabajo en curso con barra de progreso (pegar, seguida de hecho/total); muy corto",enganxar,pegar,paste
 job.repeat,Barra de estado › etiqueta del trabajo en curso con spinner; {0} = combinación que se repite; corto,repetir {0},repetir {0},repeat {0}
+job.error,"Barra de estado › aviso al fallar un trabajo largo (pegar, repetir…); {0} = nombre del trabajo, {1} = error, {2} = resumen",{0}: ERROR {1}. {2},{0}: ERROR {1}. {2},{0}: ERROR {1}. {2}
 h.no_chord,Atajo de pegar desactivado: sale en el botón Pegar del cajón y en Ajustes › Info (s.info_paste) en lugar del atajo,(sense drecera),(sin atajo),(no shortcut)
 tr.ble_mock,Descripción del transporte BLE simulado (pruebas): sale en Ajustes › Info (enlace) y en «buscando el dongle ({0})»,BLE simulat,BLE simulado,simulated BLE
 tr.serial,Descripción del transporte serie sin puerto: sale en Ajustes › Info (enlace) y en «buscando el dongle ({0})»,sèrie,serie,serial
@@ -261,6 +264,7 @@ mcp.failed,Ajustes › Agentes › MCP › estado de la fila (error): falló la 
 mcp.install,Ajustes › Agentes › MCP › botón pequeño de la fila: instalar el MCP (y título de su tooltip); corto,Instal·lar,Instalar,Install
 mcp.update,Ajustes › Agentes › MCP › botón pequeño de la fila: actualizar el MCP (y título de su tooltip); corto,Actualitzar,Actualizar,Update
 mcp.install_d,"Ajustes › Agentes › MCP › tooltip de Instalar/Actualizar: {0} = cliente (Claude Code/Codex), {1} = ruta del riotkvm-mcp",Registra riotkvm a {0} ({1}). Reinicia les sessions obertes.,Registra riotkvm en {0} ({1}). Reinicia las sesiones abiertas.,Registers riotkvm in {0} ({1}). Restart open sessions.
+mcp.err_unknown,Ajustes › Agentes › MCP › estado del alta del MCP: va en el {0} de mcp.failed cuando el CLI falla sin dar ningún mensaje,error,error,error
 tm.settings,"Cajón Terminal › cabecera › botón de engranaje: título del tooltip, abre Ajustes › Terminal",Ajustos del terminal,Ajustes del terminal,Terminal settings
 tm.settings_d,Cajón Terminal › cabecera › botón de engranaje: descripción del tooltip,"Què s'obre, permís, mida de lletra i MCP.","Qué se abre, permiso, tamaño de letra y MCP.","What opens, permission, font size and MCP."
 tm.profile,Ajustes › pestaña Terminal: título de sección de las tarjetas de perfil (qué se abre),Què s'obre,Qué se abre,What opens
@@ -282,6 +286,9 @@ tm.trust_d,Ajustes › pestaña Agentes › nota bajo la casilla «Confiar en es
 tm.no_share,Cajón Terminal › aviso en rojo arriba: esta ventana no comparte el dongle con los agentes,Aquesta finestra no comparteix el dongle: l'agent no el veurà.,Esta ventana no comparte el dongle: el agente no lo verá.,This window isn't sharing the dongle: the agent won't see it.
 tm.err,Cajón Terminal › error en rojo arriba: no se pudo abrir el proceso; {0} = mensaje de error,No s'ha pogut obrir: {0},No se ha podido abrir: {0},Couldn't open: {0}
 tm.exited,Cajón Terminal › pie al terminar el proceso; {0} = código de salida o «terminado» (tm.exit_code/tm.exit_done),Procés acabat ({0}),Proceso terminado ({0}),Process ended ({0})
+tm.exit_code,Cajón Terminal › pie al acabar el proceso: va en el {0} de tm.exited; {0} = código de salida,codi {0},código {0},code {0}
+tm.exit_done,Cajón Terminal › pie al acabar el proceso: va en el {0} de tm.exited cuando no hay código de salida (señal),finalitzat,terminado,terminated
+tm.no_state_dir,Cajón Terminal › error al abrir Claude Code: no hay directorio de estado donde escribir su configuración MCP,sense directori d'estat,sin directorio de estado,no state directory
 # ---- Cajón Dongle
 tl.tab_dongles,"Cajón Dongle › barra de pestañas › pestaña Dongles (nombre, lista de dongles y propietarios): máx. 24 caracteres",Dongles,Dongles,Dongles
 tl.tab_fw,Cajón Dongle › barra de pestañas › pestaña Firmware (versiones y flasheo): máx. 24 caracteres,Firmware,Firmware,Firmware

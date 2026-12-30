@@ -261,7 +261,7 @@ impl App {
     pub(super) fn keys_palette(&mut self, ctx: &egui::Context, action: &mut Option<Action>) {
         let k = theme::tk();
         let q = self.pal_q.trim().to_lowercase();
-        let list: Vec<(&str, &str, &str)> = [(t("keys.system"), KEYS_SYSTEM), ("Linux TTY", KEYS_TTY), (t("keys.fn"), KEYS_BIOS)]
+        let list: Vec<(&str, &str, &str)> = [(t("keys.system"), KEYS_SYSTEM), (t("keys.tty"), KEYS_TTY), (t("keys.fn"), KEYS_BIOS)]
             .iter()
             .flat_map(|(g, l)| l.iter().map(move |(label, combo)| (*g, *label, *combo)))
             .filter(|(_, label, combo)| q.is_empty() || combo.contains(&q) || t_or(label).to_lowercase().contains(&q))

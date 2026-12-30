@@ -132,7 +132,7 @@ pub fn install(c: Client, target: &str, prev: Option<String>) -> State {
                 let _ = sh(&add_cmd(c, &p));
             }
             let msg = match other {
-                Ok((_, out)) => out.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("error").trim().to_string(),
+                Ok((_, out)) => out.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or(crate::i18n::t("mcp.err_unknown")).trim().to_string(),
                 Err(e) => e.to_string(),
             };
             State::Failed(msg)

@@ -107,7 +107,7 @@ impl App {
                         r.on_hover_text(det);
                     }
                     if errs > 0 {
-                        ui.label(egui::RichText::new(format!("err {errs}")).size(12.0).color(k.err));
+                        ui.label(egui::RichText::new(tf!("bar.errs", errs)).size(12.0).color(k.err));
                     }
                     if let Some((label, done, total)) = self.job.clone() {
                         ui.add_space(10.0);

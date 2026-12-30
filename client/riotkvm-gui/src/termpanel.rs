@@ -411,7 +411,7 @@ pub fn launch_for(p: Profile, custom: &str) -> Result<Launch, String> {
         Profile::Shell => None,
         Profile::Claude => {
             let cfg = serde_json::json!({ "mcpServers": { "riotkvm": { "command": mcp, "args": [], "env": { "RIOTKVM_AGENT": agent } } } });
-            let dir = riotkvm_core::config::state_dir().ok_or("sin directorio de estado")?;
+            let dir = riotkvm_core::config::state_dir().ok_or(t("tm.no_state_dir"))?;
             let _ = std::fs::create_dir_all(&dir);
             let f = dir.join("terminal-mcp.json");
             std::fs::write(&f, cfg.to_string()).map_err(|e| e.to_string())?;

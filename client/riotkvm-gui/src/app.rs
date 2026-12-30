@@ -653,7 +653,7 @@ impl App {
                     hook::set_blocked(false);
                     dlog!("trabajo '{label}' terminado: cancelado={cancelled} error={}", error.is_some());
                     let (msg, err) = match error {
-                        Some(e) => (format!("{label}: ERROR {e}. {summary}"), true),
+                        Some(e) => (tf!("job.error", label, e, summary), true),
                         None => (format!("{label}: {summary}"), cancelled || summary.contains("NO representables")),
                     };
                     self.note(msg, err);
