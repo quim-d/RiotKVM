@@ -66,7 +66,8 @@ impl App {
             }
             return;
         }
-        let events = ctx.input(|i| i.events.clone());
+        // con captura, los eventos apartados en `raw_input_hook` (egui ya no ve las teclas)
+        let events = if self.cap_events.is_empty() { ctx.input(|i| i.events.clone()) } else { std::mem::take(&mut self.cap_events) };
         if self.job.is_some() {
             // pegado o repetición en curso: no se reenvía nada (Esc cancela); el hook ya traga las teclas
             if events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Escape, pressed: true, .. })) {

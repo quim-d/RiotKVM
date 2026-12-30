@@ -96,6 +96,19 @@ impl App {
                             }
                         }
                     });
+                    // modo privado para agentes: junto al modo del dongle (estado del enlace), solo si hay un agente o ya está activo
+                    if self.share.agent_here() || self.share.private() {
+                        let on = self.share.private();
+                        let b = if on {
+                            kit::Btn::new(t("sh.private_on")).kind(kit::Kind::Fill(k.warn_fill, k.on_warn_fill)).icon(Icon::Private)
+                        } else {
+                            kit::Btn::ghost(t("sh.private_short"), false).icon(Icon::Private)
+                        };
+                        let r = b.small().show(ui);
+                        if kit::tip(r, t("sh.private_now"), t("sh.private_tip"), STOP_KEYS, t("tip.stop_note")).clicked() {
+                            self.share.set_private(!on);
+                        }
+                    }
                     // avisos de versión: cliente nuevo (lleva a Ajustes › Info) y firmware nuevo (lleva a Tools)
                     if let Some(v) = self.upd.client_notice() {
                         let r = kit::Btn::new(tf!("up.chip", v)).kind(kit::Kind::Fill(k.accent, k.on_btn)).small().show(ui);
@@ -111,7 +124,7 @@ impl App {
                         }
                     }
                     // tres zonas: marca a la izquierda; en el centro todo lo que actúa sobre el servidor (ratón · Capturar
-                    // · sistema | Teclas · Pegar · Vídeo); a la derecha los paneles (Terminal, privado, Ajustes, Dongle). Los anchos de las zonas son los del fotograma anterior.
+                    // · sistema | Teclas · Pegar · Vídeo); a la derecha los paneles (Terminal, Ajustes, Dongle). Los anchos de las zonas son los del fotograma anterior.
                     let full = ui.max_rect();
                     let left_end = ui.cursor().min.x;
                     let (cw, rw, off) = self.bar_w;
@@ -226,18 +239,6 @@ impl App {
                         let r = kit::Btn::ghost(lbl(t("top.settings").into()), self.drawer == Some(Drawer::Settings)).icon_opt(icon(Icon::Settings)).show(ui);
                         if kit::tip(r, t("top.settings"), t("tip.settings"), &[], "").clicked() {
                             self.toggle_drawer(Drawer::Settings);
-                        }
-                        if agent_on {
-                            let on = self.share.private();
-                            let b = if on {
-                                kit::Btn::new(t("sh.private_on")).kind(kit::Kind::Fill(k.warn_fill, k.on_warn_fill)).icon(Icon::Private)
-                            } else {
-                                kit::Btn::ghost(lbl(t("sh.private_short").into()), false).icon(Icon::Private)
-                            };
-                            let r = b.show(ui);
-                            if kit::tip(r, t("sh.private_now"), t("sh.private_tip"), STOP_KEYS, t("tip.stop_note")).clicked() {
-                                self.share.set_private(!on);
-                            }
                         }
                         let r = kit::Btn::ghost(lbl(t("top.term").into()), self.drawer == Some(Drawer::Terminal)).icon_opt(icon(Icon::Terminal)).show(ui);
                         if kit::tip(r, t("top.term"), t("tip.term"), &[], "").clicked() {

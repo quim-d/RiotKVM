@@ -153,6 +153,9 @@ pub struct App {
     bar_w: (f32, f32, f32),
     mode: MouseMode,
     captured: bool,
+    /// Con captura: los eventos del fotograma, apartados ANTES de que egui los vea (Tab, Espacio, Intro, flechas no mueven
+    /// el foco ni pulsan botones de la ventana: todo el teclado es del servidor).
+    cap_events: Vec<egui::Event>,
     hook_ok: bool,
     link: LinkState,
     /// (host USB, hid listo, LEDs, SD, modo A/B/C, boot protocol)
@@ -237,6 +240,7 @@ impl App {
             bar_w: (600.0, 300.0, 380.0),
             mode,
             captured: false,
+            cap_events: Vec::new(),
             hook_ok,
             link: LinkState::Searching,
             status: None,
@@ -700,6 +704,15 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.cap_events.clear();
+        if !self.captured || self.job.is_some() {
+            return;
+        }
+        // el teclado entero va al servidor: egui no recibe teclas ni texto (ni navegación con Tab ni atajos propios)
+        self.cap_events = raw.events.clone();
+        raw.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)));
+    }
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain_events();
