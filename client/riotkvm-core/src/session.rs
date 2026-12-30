@@ -647,6 +647,11 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
         let mut wait = due.saturating_duration_since(Instant::now());
         if healing {
             wait = wait.min(Duration::from_millis(40)); // eventos del transporte (estado de enlace, EVT)
+            // con el enlace caído `next_poll` no avanza (solo se sondea con enlace): sin esto, `wait` es 0 y el hilo
+            // gira sin parar (100 % de un núcleo mientras no hay dongle)
+            if wait.is_zero() && !kvm.as_ref().and_then(|k| k.t.link_state()).map(|s| s.is_connected()).unwrap_or(true) {
+                wait = Duration::from_millis(40);
+            }
         }
         let mut batch = Vec::new();
         match rx.recv_timeout(wait) {
