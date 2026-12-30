@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// Un dongle emparejado.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+/// Un dongle emparejado. `Debug` no muestra la clave (para que no acabe en un log).
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     pub name: String,
     /// Clave de propietario `K` (base64, 32 B).
@@ -20,6 +20,12 @@ pub struct Entry {
     /// Identificadores del sistema (btleplug) con los que se ha visto.
     #[serde(default)]
     pub ble: Vec<String>,
+}
+
+impl std::fmt::Debug for Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Entry").field("name", &self.name).field("key", &"<oculta>").field("paired_at", &self.paired_at).field("ble", &self.ble).finish()
+    }
 }
 
 impl Entry {
@@ -97,48 +103,64 @@ impl Store {
         self.map.get(&sec::hex(dongle_id))?.key_bytes()
     }
 
+    /// Cambia la lista partiendo de lo que hay en disco (otro proceso, la GUI, la CLI o el MCP, pudo emparejar u
+    /// olvidar mientras tanto: guardar la copia en memoria tal cual le borraría lo suyo). Guarda si `f` devuelve true.
+    fn update(&mut self, f: impl FnOnce(&mut BTreeMap<String, Entry>) -> bool) -> Result<bool> {
+        self.reload();
+        let changed = f(&mut self.map);
+        if changed {
+            self.save()?;
+        }
+        Ok(changed)
+    }
+
     /// Añade (o sustituye, si se vuelve a emparejar) un dongle.
     pub fn add(&mut self, dongle_id: &Id, name: &str, key: &Key, ble: Option<&str>) -> Result<()> {
         let id = sec::hex(dongle_id);
-        let mut ble_ids = self.map.get(&id).map(|e| e.ble.clone()).unwrap_or_default();
-        if let Some(b) = ble {
-            if !ble_ids.iter().any(|x| x == b) {
-                ble_ids.push(b.into());
+        self.update(|m| {
+            let mut ble_ids = m.get(&id).map(|e| e.ble.clone()).unwrap_or_default();
+            if let Some(b) = ble {
+                if !ble_ids.iter().any(|x| x == b) {
+                    ble_ids.push(b.into());
+                }
             }
-        }
-        self.map.insert(id, Entry { name: name.into(), key: b64_encode(key), paired_at: now_iso(), ble: ble_ids });
-        self.save()
+            m.insert(id, Entry { name: name.into(), key: b64_encode(key), paired_at: now_iso(), ble: ble_ids });
+            true
+        })
+        .map(drop)
     }
 
     /// Recuerda con qué identificador del sistema se ha visto (para preferirlo al reconectar).
     pub fn seen_as(&mut self, dongle_id: &Id, ble: &str) {
         let id = sec::hex(dongle_id);
-        if let Some(e) = self.map.get_mut(&id) {
-            if !e.ble.iter().any(|x| x == ble) {
-                e.ble.push(ble.into());
-                let _ = self.save();
-            }
+        // solo si hace falta: no se lee el disco en cada conexión
+        if self.map.get(&id).is_some_and(|e| e.ble.iter().any(|x| x == ble)) {
+            return;
         }
+        let _ = self.update(|m| match m.get_mut(&id) {
+            Some(e) if !e.ble.iter().any(|x| x == ble) => {
+                e.ble.push(ble.into());
+                true
+            }
+            _ => false,
+        });
     }
 
     /// Olvida un dongle. `false` = no estaba.
     pub fn forget(&mut self, dongle_id: &str) -> Result<bool> {
-        let had = self.map.remove(&dongle_id.to_ascii_lowercase()).is_some();
-        if had {
-            self.save()?;
-        }
-        Ok(had)
+        let id = dongle_id.to_ascii_lowercase();
+        self.update(|m| m.remove(&id).is_some())
     }
 
     pub fn rename(&mut self, dongle_id: &str, name: &str) -> Result<bool> {
-        match self.map.get_mut(&dongle_id.to_ascii_lowercase()) {
+        let id = dongle_id.to_ascii_lowercase();
+        self.update(|m| match m.get_mut(&id) {
             Some(e) => {
                 e.name = name.trim().into();
-                self.save()?;
-                Ok(true)
+                true
             }
-            None => Ok(false),
-        }
+            None => false,
+        })
     }
 
     /// Busca por id completo, prefijo del id o nombre (sin distinguir mayúsculas).
@@ -156,15 +178,27 @@ fn load_client_id(dir: &Path) -> Option<Id> {
     sec::parse_id(&std::fs::read_to_string(dir.join(CLIENT_ID)).ok()?)
 }
 
-/// Escribe con permisos 0600 (por un temporal y renombrado: nunca queda a medias).
+/// Escribe con permisos 0600 (por un temporal y renombrado: nunca queda a medias). El temporal lleva el pid y un
+/// contador: dos procesos (GUI y CLI) guardando a la vez no se pisan el temporal. El directorio, si hay que crearlo,
+/// nace 0700.
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SEQ: AtomicU32 = AtomicU32::new(0);
     if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
+        b.create(d)?;
     }
-    let tmp = path.with_extension("tmp");
-    {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.{}.{}.tmp", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let r = (|| {
         let mut o = std::fs::OpenOptions::new();
-        o.write(true).create(true).truncate(true);
+        o.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -174,13 +208,13 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
         let mut f = o.open(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-    }
-    std::fs::rename(&tmp, path)
+    r
 }
 
 // ---- base64 (estándar, con relleno) ----
@@ -464,5 +498,21 @@ mod tests {
         assert_eq!(standing(busy[0].adv.as_ref(), &st, None), Standing::InUse);
         assert_eq!(standing(foreign[0].adv.as_ref(), &st, None), Standing::Foreign);
         assert_eq!(standing(None, &st, None), Standing::Legacy);
+    }
+
+    #[test]
+    fn dos_procesos_no_se_borran_lo_emparejado_y_debug_sin_clave() {
+        let d = tmp("dos");
+        let (mut gui, mut cli) = (Store::open_in(&d), Store::open_in(&d));
+        cli.add(&[1; 8], "A", &[1; 32], None).unwrap();
+        gui.add(&[2; 8], "B", &[2; 32], Some("sys-b")).unwrap();
+        gui.seen_as(&[1; 8], "sys-a");
+        let r = Store::open_in(&d);
+        assert_eq!(r.map.len(), 2, "lo emparejado por otro proceso no se pierde");
+        assert_eq!(r.get("0101010101010101").unwrap().ble, ["sys-a"]);
+        let dbg = format!("{r:?}");
+        assert!(!dbg.contains(&b64_encode(&[1; 32])) && dbg.contains("<oculta>"), "{dbg}");
+        assert!(std::fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
