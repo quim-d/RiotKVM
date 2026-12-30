@@ -77,6 +77,6 @@ Código: `client/riotkvm-gui/src/theme.rs` (tokens), `kit.rs` (componentes), `ic
 
 ## Textos
 
-- Cada texto hace un solo trabajo y cabe en una o dos líneas; el detalle técnico va al hover. Los nombres de botón, pestaña y chip tienen como mucho 24 caracteres y el resto 112: lo comprueba el test `texts_stay_short` de `i18n.rs` en los tres idiomas.
+- Cada texto hace un solo trabajo y cabe en una o dos líneas; el detalle técnico va al hover. Los nombres de botón, pestaña y chip tienen como mucho 24 caracteres y el resto 112: lo comprueba el test `texts_stay_short` de `i18n.rs` en los tres idiomas de `riotkvm-gui/assets/texts.csv`, donde están todos los textos (ver `client/README.md`, 3c-bis).
 - Sin mayúsculas de alarma («AVISO», «NO», «BORRA»): el color y el contexto ya avisan.
 - Una acción se llama igual en todas partes (Pegar en la barra, en el cajón y en su botón).

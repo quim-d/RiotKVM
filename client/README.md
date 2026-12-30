@@ -180,6 +180,18 @@ riotkvm-gui --mouse rel                     # ratón relativo inicial (BIOS)
 - Pruebas internas: `--port mock --echo f.txt` vuelca las órdenes; `--shot SEG f.png` guarda captura de la ventana; `--start-captured`; variables `RIOTKVM_HOOK_DEBUG`, `RIOTKVM_HOOK_INJECTED`, `RIOTKVM_HOOK_TESTKEYS` (solo pruebas del hook).
 - **BLE**: el punto de enchufe es `session::Connector` (devuelve cualquier `Transport`) + `transport/ble.rs`; falta el protocolo (ver handoff).
 
+### 3c-bis. Textos de la GUI (`riotkvm-gui/assets/texts.csv`)
+
+Todos los textos visibles de la GUI están en `riotkvm-gui/assets/texts.csv`: una fila por clave con las columnas `clave,contexto,ca,es,en`. El `contexto` dice dónde sale el texto, si tiene límite de longitud y qué es cada `{0}`, `{1}`... El código solo usa claves (`t("top.settings")`, `tf!("n.typing", n)`). Las filas van agrupadas por zona de la interfaz (prefijo de la clave) y las líneas que empiezan por `#` son comentarios. El formato es CSV estándar en UTF-8: los campos con comas, comillas o saltos de línea van entre comillas dobles, y una comilla dentro se escribe `""`.
+
+- **Cambio definitivo**: editar el CSV y recompilar, porque va incrustado en el binario. `cargo test -p riotkvm-gui` comprueba las columnas, que no haya claves repetidas, el contexto y los tres idiomas, los mismos marcadores en cada idioma, que toda clave usada exista y que no sobre ninguna. Un CSV roto falla en los tests, nunca al arrancar.
+- **Probar textos sin recompilar**:
+  ```
+  riotkvm-gui --export-texts /tmp/texts.csv        # el CSV incrustado, para empezar (- = salida estándar)
+  RIOTKVM_GUI_TEXTS=/tmp/texts.csv riotkvm-gui --port ble-mock --video pattern
+  ```
+  Con `RIOTKVM_GUI_TEXTS` la app usa ese fichero y lo recarga al guardarlo: mira la fecha de modificación cada segundo y repinta. Basta con dejar las filas que se cambian. Las claves que falten o las celdas vacías salen del texto incrustado. Si el fichero no es válido, el error sale en la barra de estado y en stderr, y se quedan los textos anteriores. Las claves que la app no conoce se avisan en stderr. Algunos textos se calculan una sola vez al arrancar (por ejemplo el nombre del transporte) y solo cambian al reabrir la app. Cuando el texto esté bien, se pasa al `assets/texts.csv` del repo.
+
 ### 3d-bis. CPU de la GUI tras optimizar (medido, BLE simulado, capturadora real)
 
 Cambios: decodificación MJPEG directa a RGBA con libjpeg-turbo (`mozjpeg`, sin RGB888 intermedio) en modo rápido por defecto (DCT entera rápida, sin "fancy upsampling": bordes de color algo más duros; `RIOTKVM_DECODE_HQ=1` vuelve a la calidad completa) y una sola copia RGBA->Color32 para egui. Decodificación 1080p: 9.4 ms -> 6.35 ms (CPU del solo vídeo 28.6 % -> 20.7 % en `vidbench`). GUI completa, `TotalProcessorTime` 8 s tras calentar, máquina en uso (varía entre ejecuciones): **1080p30 16-18 %** de un núcleo (antes 47.5 %), **720p60 ~33 %** (antes 44.4 %). Hubo ejecuciones sueltas con 42 % y 6 % que coincidieron con arranques en que la capturadora tardó en entregar cuadros (dato no fiable; no las uso).
