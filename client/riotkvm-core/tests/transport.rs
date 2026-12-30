@@ -192,7 +192,7 @@ fn does_not_merge_waited_or_wheel() {
     let (mut t, l) = io_t(1, 2000);
     l.0.lock().unwrap().hold = true;
     t.send("kd 0x04", false).unwrap();
-    wait_for(|| l.lines().len() >= 1);
+    wait_for(|| !l.lines().is_empty());
     t.send("ma 1 1 0", false).unwrap();
     t.send("ma 2 2 3", false).unwrap(); // con rueda: no se fusiona
     t.send("mm 100 0 0", false).unwrap();

@@ -59,9 +59,12 @@ impl MockHandle {
     }
 }
 
+/// Copia de cada línea enviada (para mostrarla).
+type EchoFn = Box<dyn Fn(&str) + Send>;
+
 pub struct MockTransport {
     state: Arc<Mutex<MockState>>,
-    echo: Option<Box<dyn Fn(&str) + Send>>,
+    echo: Option<EchoFn>,
     latency: Duration,
     pending_err: Option<Error>,
     trace: Arc<Trace>,

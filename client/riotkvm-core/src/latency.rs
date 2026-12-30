@@ -4,6 +4,7 @@
 //!   evento MÁS ANTIGUO aún no enviado.
 //! - El hilo BLE, al volver `write_cmd`, registra: evento->write (latencia de envío real del cliente), encolado->write
 //!   y duración de la llamada. Con Write Without Response "write" = la pila de Windows aceptó el paquete.
+//!
 //! Una muestra por escritura; anillo de 4096 muestras para p50/p99.
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};

@@ -294,7 +294,10 @@ pub fn validate_script(ctx: &Context, text: &str) -> Result<()> {
 }
 
 /// Ejecuta el script. Al acabar (o fallar) suelta teclas y botones.
-pub fn run_script(ctx: &mut Context, text: &str, mut on_step: Option<&mut dyn FnMut(usize, &[String])>) -> Result<()> {
+/// Aviso de cada paso: número de línea y orden troceada.
+pub type OnStep<'a> = &'a mut dyn FnMut(usize, &[String]);
+
+pub fn run_script(ctx: &mut Context, text: &str, mut on_step: Option<OnStep>) -> Result<()> {
     let steps = parse_script(text)?;
     let r = (|| -> Result<()> {
         for (n, tok) in &steps {
