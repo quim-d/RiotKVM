@@ -102,7 +102,8 @@ fn main() -> eframe::Result {
     riotkvm_core::config::adopt_legacy_env(); // DKVM_PORT, DKVM_LAYOUT... (nombre anterior) siguen valiendo
     let a = Args::parse();
     if let Some(f) = &a.export_texts {
-        if let Err(e) = i18n::export(f) {
+        // con `-` y un `| head`, que se cierre la tubería no es un error
+        if let Err(e) = i18n::export(f).or_else(|e| if e.kind() == std::io::ErrorKind::BrokenPipe { Ok(()) } else { Err(e) }) {
             eprintln!("riotkvm-gui: no se pudo escribir {}: {e}", f.display());
             std::process::exit(1);
         }
