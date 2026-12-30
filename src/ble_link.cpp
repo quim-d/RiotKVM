@@ -446,9 +446,8 @@ uint8_t secFlags() { return owners::flags() | (cur != NONE ? 2 : 0); }
 
 // ---- GATT ----
 int linkOf(uint16_t h) { for (int i = 0; i < MAXC; i++) if (L[i].h == h) return i; return -1; }
-int chrAccess(uint16_t conn, uint16_t, struct ble_gatt_access_ctxt* ctxt, void* arg) {
-  intptr_t which = (intptr_t)arg;
-  if (which == 2 && ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {   // CMD
+// CMD: solo se copia a la cola (tarea NimBLE); loop() lo descifra y lo ejecuta
+int onCmdWrite(uint16_t conn, struct ble_gatt_access_ctxt* ctxt) {
     int li = linkOf(conn);
     if (li < 0) return BLE_ATT_ERR_UNLIKELY;
     Item it;
@@ -464,8 +463,10 @@ int chrAccess(uint16_t conn, uint16_t, struct ble_gatt_access_ctxt* ctxt, void* 
     if (xQueueSend(q, &it, pdMS_TO_TICKS(600)) != pdTRUE) { st.dropped++; lostWrite = true; if (loopT) xTaskNotifyGive(loopT); }
     else if (loopT) xTaskNotifyGive(loopT);
     return 0;
-  }
-  if (which == 4 && ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {    // INFO (legible sin autenticar)
+}
+
+// INFO (legible sin autenticar)
+int onInfoRead(struct ble_gatt_access_ctxt* ctxt) {
     uint16_t caps = 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400;   // bit6 SET_LED, bit7 SET_NAME, bit8 SYNC, bit9 GET_STATS, bit10 CAP_SEC
     ledcfg::Cfg l = ledcfg::get();
     char nm[devname::MAX_LEN + 1]; devname::get(nm, sizeof nm);
@@ -476,7 +477,12 @@ int chrAccess(uint16_t conn, uint16_t, struct ble_gatt_access_ctxt* ctxt, void* 
     memcpy(b + 14 + nl, owners::dongleId(), owners::ID_LEN);       // proto 2: dongle_id y sec_flags al final
     b[14 + nl + owners::ID_LEN] = secFlags();
     return os_mbuf_append(ctxt->om, b, 14 + nl + owners::ID_LEN + 1) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
-  }
+}
+
+int chrAccess(uint16_t conn, uint16_t, struct ble_gatt_access_ctxt* ctxt, void* arg) {
+  intptr_t which = (intptr_t)arg;
+  if (which == 2 && ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) return onCmdWrite(conn, ctxt);
+  if (which == 4 && ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) return onInfoRead(ctxt);
   return BLE_ATT_ERR_UNLIKELY;
 }
 
@@ -632,12 +638,16 @@ static void beginImpl() {
   rtcStage = 5;
 }
 
-void service() {
-  if (!q) return;
-  if (cur != NONE && g_itvl > wantMax()) {   // Windows concede 7,5 ms a ratos y rechaza (HCI 59) o revierte: insistir pronto y luego mas espaciado
-    uint32_t now = millis(), gap = g_updTries < 3 ? 200 : g_updTries < 10 ? 500 : 10000;
-    if (now - g_updAt >= gap) { requestParams(cur); readConn(cur); }
-  }
+namespace {
+// Windows concede 7,5 ms a ratos y rechaza (HCI 59) o revierte: insistir pronto y luego mas espaciado
+void serviceParams() {
+  if (cur == NONE || g_itvl <= wantMax()) return;
+  uint32_t now = millis(), gap = g_updTries < 3 ? 200 : g_updTries < 10 ? 500 : 10000;
+  if (now - g_updAt >= gap) { requestParams(cur); readConn(cur); }
+}
+
+// escrituras en cola: la sesion autenticada descifra y ejecuta; las demas, solo HELLO/AUTH/PAIR
+void serviceQueue() {
   Item it;
   while (xQueueReceive(q, &it, 0) == pdTRUE) {
     Link& c = L[it.li];
@@ -661,9 +671,10 @@ void service() {
     } else preAuth(it.li, it.d, it.len);               // nunca llega al HID
   }
   exL = authL;
-  if (g_cliRelease) { g_cliRelease = false; kvmhid::releaseAllQueued(); }
-  if (lostWrite) { lostWrite = false; sendErr(0, E_BUSY); }
-  // huecos: conexiones nuevas sin datos, cortes, plazo de autenticacion, NEED_AUTH al suscribirse
+}
+
+// huecos: conexiones nuevas sin datos, cortes, plazo de autenticacion, propietario borrado, NEED_AUTH al suscribirse
+void serviceLinks() {
   static uint32_t ownGen = owners::gen();
   bool ownChanged = owners::gen() != ownGen; ownGen = owners::gen();
   bool empty = uxQueueMessagesWaiting(q) == 0;
@@ -687,18 +698,37 @@ void service() {
   if (authL >= 0 && L[authL].st != S_AUTH) authL = -1;
   if (authL < 0 && cur != NONE) cur = NONE;
   exL = authL;
-  // anuncio: re-anunciar si cambian los flags (emparejamiento, en uso, tiene propietarios)
+}
+
+// anuncio: re-anunciar si cambian los flags (emparejamiento, en uso, tiene propietarios)
+void serviceAdv() {
   static uint8_t tried = 0xFF;
   uint8_t fl = secFlags();
   if (dSync > 0 && fl != advShownFlags && fl != tried) { tried = fl; advStart(); }
   if (fl == advShownFlags) tried = 0xFF;
-  serviceSync();
+}
+
+// STATE al cliente autenticado cuando cambia (como mucho cada 20 ms) o se fuerza (autenticado, suscrito)
+void serviceState() {
   uint8_t s[3]; stateBytes(s);
   bool changed = memcmp(s, lastState, 3) != 0;
   if (stateForce || (changed && millis() - lastStateMs >= 20)) {
     stateForce = false;
     if (authL >= 0) sendState(); else memcpy(lastState, s, 3);
   }
+}
+}  // namespace
+
+void service() {
+  if (!q) return;
+  serviceParams();
+  serviceQueue();
+  if (g_cliRelease) { g_cliRelease = false; kvmhid::releaseAllQueued(); }
+  if (lostWrite) { lostWrite = false; sendErr(0, E_BUSY); }
+  serviceLinks();
+  serviceAdv();
+  serviceSync();
+  serviceState();
 }
 
 int paramDiag(char* b, size_t n) {
