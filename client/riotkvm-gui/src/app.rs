@@ -53,7 +53,6 @@ impl MousePref {
 enum Drawer {
     Video,
     Paste,
-    Agent,
     Settings,
     Tools,
     Terminal,
@@ -206,7 +205,7 @@ pub struct App {
     /// Modo del dongle pendiente de confirmar (A, B o C).
     mode_ask: Option<char>,
     /// Ancho de las zonas central y derecha de la barra superior en el último fotograma (para centrar la central).
-    bar_w: (f32, f32),
+    bar_w: (f32, f32, f32),
     mode: MouseMode,
     captured: bool,
     hook_ok: bool,
@@ -336,7 +335,7 @@ impl App {
             black_since: None,
             tab_h: 30.0,
             mode_ask: None,
-            bar_w: (330.0, 520.0),
+            bar_w: (600.0, 300.0, 380.0),
             mode,
             captured: false,
             hook_ok,
@@ -407,7 +406,10 @@ impl App {
             Some("keys") => app.palette = true,
             Some("paste") => app.drawer = Some(Drawer::Paste),
             Some("video") => app.drawer = Some(Drawer::Video),
-            Some("agent") => app.drawer = Some(Drawer::Agent),
+            Some("agent") => {
+                app.settings.show_agents();
+                app.drawer = Some(Drawer::Settings);
+            }
             Some("terminal") => app.drawer = Some(Drawer::Terminal),
             // confirmación del cambio de modo (a solo SD), para ver el diálogo
             Some("mode") => app.mode_ask = Some('A'),
@@ -1338,21 +1340,23 @@ impl App {
                             self.drawer = Some(Drawer::Tools);
                         }
                     }
-                    // tres zonas: marca a la izquierda, el control (ratón · Capturar · sistema) centrado entre ellas y todas
-                    // las acciones a la derecha. Los anchos de las zonas son los del fotograma anterior.
+                    // tres zonas: marca a la izquierda; en el centro todo lo que actúa sobre el servidor (ratón · Capturar
+                    // · sistema | Teclas · Pegar · Vídeo); a la derecha los paneles (Terminal, privado, Ajustes, Dongle). Los anchos de las zonas son los del fotograma anterior.
                     let full = ui.max_rect();
                     let left_end = ui.cursor().min.x;
-                    let (cw, rw) = (self.bar_w.0, self.bar_w.1);
-                    let agent_on = self.share.enabled();
-                    // con poco ancho, las acciones se quedan en icono (el nombre sigue en la explicación)
-                    let need = (full.max.x - left_end) - cw - 48.0;
-                    let compact = need < if k.hacker { 600.0 } else { 640.0 } + if agent_on { 100.0 } else { 0.0 };
+                    let (cw, rw, off) = self.bar_w;
+                    let mut cap_mid = 0.0;
+                    let agent_on = self.share.agent_here() || self.share.private();
+                    // con poco ancho, las acciones se quedan en icono (el nombre sigue en la explicación). Por el ancho
+                    // de la ventana, no por el de las zonas: al pasar a icono cambian y oscilaría
+                    let compact = full.width() < if k.hacker { 1380.0 } else { 1320.0 } + if agent_on { 110.0 } else { 0.0 };
                     let icon = |i: Icon| if k.hacker && !compact { None } else { Some(i) };
                     let lbl = |s: String| if compact { String::new() } else { s };
                     // el control va centrado en el hueco entre la marca y las acciones (mismo aire a cada lado), no
                     // en la ventana: con las acciones con nombre, la zona derecha es mucho más ancha que la izquierda
-                    let gap = ((full.max.x - rw) - left_end - cw).max(40.0);
-                    let cx = left_end + gap / 2.0;
+                    // Capturar en el centro de la ventana (si cabe); lo demás, a sus lados
+                    let mid = full.center().x;
+                    let cx = (mid - off).max(left_end + 16.0).min((full.max.x - rw - 16.0 - cw).max(left_end + 16.0));
                     let center = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(cx, full.min.y), Pos2::new(full.max.x, full.max.y))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         // ratón y sistema del servidor: siempre a la vista (RiotKVM aún no es robusto), pero compactos y
@@ -1377,8 +1381,22 @@ impl App {
                             self.set_mouse_pref(ctx, [MousePref::Auto, MousePref::Abs, MousePref::Rel][i]);
                         }
 
+                        let os_now = self.settings.target_os();
+                        let os_items: Vec<kit::Seg> = TargetOs::ALL.iter().map(|&o| kit::Seg { mark: kit::Mark::Os(o), label: String::new(), sub: None }).collect();
+                        let (picked, resps) = kit::seg_compact(ui, &os_items, os_now.and_then(|o| TargetOs::ALL.iter().position(|&x| x == o)));
+                        for (i, r) in resps.into_iter().enumerate() {
+                            let o = TargetOs::ALL[i];
+                            kit::tip(r, &tf!("os.tip_t", o.label()), t(os_desc(o)), &[], "");
+                        }
+                        if let Some(i) = picked {
+                            if let Some(ch) = self.settings.pick_os(TargetOs::ALL[i]) {
+                                self.apply_settings_change(ctx, ch);
+                            }
+                        }
+
                         // Capturar / Soltar / Tomar control
                         let agent = matches!(turn, Some(crate::share::Turn::Agent { .. }));
+                        let cap_x0 = ui.cursor().min.x;
                         let r = if agent {
                             let r = kit::Btn::new(t("b.take")).kind(kit::Kind::Fill(k.agent, k.on_agent)).icon(Icon::Hand).min_width(118.0).show(ui);
                             kit::tip(r, t("tip.take_t"), t("tip.take_d"), STOP_KEYS, t("tip.stop_note"))
@@ -1392,6 +1410,7 @@ impl App {
                             let r = kit::Btn::primary(t("b.capture")).icon(Icon::Capture).min_width(118.0).show(ui);
                             kit::tip(r, t("tip.capture_t"), t("tip.capture_d"), ESC_KEYS, t("tip.esc_note"))
                         };
+                        cap_mid = (cap_x0 + r.rect.max.x) / 2.0;
                         if r.clicked() {
                             if agent {
                                 act = Some(self.share.take());
@@ -1401,19 +1420,28 @@ impl App {
                                 self.set_capture(ctx, on);
                             }
                         }
-
-
-                        let os_now = self.settings.target_os();
-                        let os_items: Vec<kit::Seg> = TargetOs::ALL.iter().map(|&o| kit::Seg { mark: kit::Mark::Os(o), label: String::new(), sub: None }).collect();
-                        let (picked, resps) = kit::seg_compact(ui, &os_items, os_now.and_then(|o| TargetOs::ALL.iter().position(|&x| x == o)));
-                        for (i, r) in resps.into_iter().enumerate() {
-                            let o = TargetOs::ALL[i];
-                            kit::tip(r, &tf!("os.tip_t", o.label()), t(os_desc(o)), &[], "");
-                        }
-                        if let Some(i) = picked {
-                            if let Some(ch) = self.settings.pick_os(TargetOs::ALL[i]) {
-                                self.apply_settings_change(ctx, ch);
+                        ui.add_space(2.0);
+                        vsep(ui);
+                        ui.add_space(2.0);
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let r = kit::Btn::ghost(lbl(if k.hacker { "> teclas".to_string() } else { t("nav.keys").to_string() }), self.palette).icon_opt(icon(Icon::Keys)).show(ui);
+                        if kit::tip(r, t("nav.keys_t"), t("tip.keys"), &[], "").clicked() {
+                            self.palette = !self.palette;
+                            self.pal_q.clear();
+                            if self.palette {
+                                self.set_capture(ctx, false);
                             }
+                        }
+                        let chord = self.opts.paste_chord.label();
+                        let chord_keys: Vec<&str> = chord.split('+').collect();
+                        let r = kit::Btn::ghost(lbl(t("paste.menu").into()), self.drawer == Some(Drawer::Paste)).icon_opt(icon(Icon::Paste)).show(ui);
+                        if kit::tip(r, t("pw.title"), t("tip.paste"), if self.opts.paste_chord == hook::PasteChord::Off { &[] } else { &chord_keys }, t("tip.paste_note")).clicked() {
+                            self.toggle_drawer(Drawer::Paste);
+                        }
+
+                        let r = kit::Btn::ghost(lbl(t("vid.menu").into()), self.drawer == Some(Drawer::Video)).icon_opt(icon(Icon::Video)).show(ui);
+                        if kit::tip(r, t("vid.menu"), t("tip.video"), &[], "").clicked() {
+                            self.toggle_drawer(Drawer::Video);
                         }
 
                     });
@@ -1428,9 +1456,15 @@ impl App {
                             self.toggle_drawer(Drawer::Settings);
                         }
                         if agent_on {
-                            let r = kit::Btn::ghost(lbl(t("sh.menu").into()), self.drawer == Some(Drawer::Agent)).icon_opt(icon(Icon::Agent)).show(ui);
-                            if kit::tip(r, t("sh.menu"), t("tip.agent"), STOP_KEYS, t("tip.stop_note")).clicked() {
-                                self.toggle_drawer(Drawer::Agent);
+                            let on = self.share.private();
+                            let b = if on {
+                                kit::Btn::new(t("sh.private_on")).kind(kit::Kind::Fill(k.warn_fill, k.on_warn_fill)).icon(Icon::Private)
+                            } else {
+                                kit::Btn::ghost(lbl(t("sh.private_short").into()), false).icon(Icon::Private)
+                            };
+                            let r = b.show(ui);
+                            if kit::tip(r, t("sh.private_now"), t("sh.private_tip"), STOP_KEYS, t("tip.stop_note")).clicked() {
+                                self.share.set_private(!on);
                             }
                         }
                         let r = kit::Btn::ghost(lbl(t("top.term").into()), self.drawer == Some(Drawer::Terminal)).icon_opt(icon(Icon::Terminal)).show(ui);
@@ -1438,33 +1472,9 @@ impl App {
                             self.toggle_drawer(Drawer::Terminal);
                         }
 
-                        ui.add_space(4.0);
-                        vsep(ui);
-                        ui.add_space(4.0);
-                        let r = kit::Btn::ghost(lbl(t("vid.menu").into()), self.drawer == Some(Drawer::Video)).icon_opt(icon(Icon::Video)).show(ui);
-                        if kit::tip(r, t("vid.menu"), t("tip.video"), &[], "").clicked() {
-                            self.toggle_drawer(Drawer::Video);
-                        }
-
-                        let chord = self.opts.paste_chord.label();
-                        let chord_keys: Vec<&str> = chord.split('+').collect();
-                        let r = kit::Btn::ghost(lbl(t("paste.menu").into()), self.drawer == Some(Drawer::Paste)).icon_opt(icon(Icon::Paste)).show(ui);
-                        if kit::tip(r, t("pw.title"), t("tip.paste"), if self.opts.paste_chord == hook::PasteChord::Off { &[] } else { &chord_keys }, t("tip.paste_note")).clicked() {
-                            self.toggle_drawer(Drawer::Paste);
-                        }
-
-                        let r = kit::Btn::ghost(lbl(if k.hacker { "> teclas".to_string() } else { t("nav.keys").to_string() }), self.palette).icon_opt(icon(Icon::Keys)).show(ui);
-                        if kit::tip(r, t("nav.keys_t"), t("tip.keys"), &[], "").clicked() {
-                            self.palette = !self.palette;
-                            self.pal_q.clear();
-                            if self.palette {
-                                self.set_capture(ctx, false);
-                            }
-                        }
-
                     });
-                    let w = (center.response.rect.width(), right.response.rect.width());
-                    if (w.0 - self.bar_w.0).abs() > 0.5 || (w.1 - self.bar_w.1).abs() > 0.5 {
+                    let w = (center.response.rect.width(), right.response.rect.width(), cap_mid - center.response.rect.min.x);
+                    if (w.0 - self.bar_w.0).abs() > 0.5 || (w.1 - self.bar_w.1).abs() > 0.5 || (w.2 - self.bar_w.2).abs() > 0.5 {
                         self.bar_w = w;
                         ctx.request_repaint();
                     }
@@ -1781,7 +1791,6 @@ impl App {
         let title = match d {
             Drawer::Video => t("vid.menu"),
             Drawer::Paste => t("pw.title"),
-            Drawer::Agent => t("sh.menu"),
             Drawer::Settings => t("top.settings"),
             Drawer::Tools => t("top.tools"),
             Drawer::Terminal => t("top.term"),
@@ -1834,16 +1843,13 @@ impl App {
                     }
                     Drawer::Video => self.video_body(ui),
                     Drawer::Paste => self.paste_body(ui, action),
-                    Drawer::Agent => {
-                        if self.share.body(ui) {
-                            self.settings.show_terminal();
-                            self.drawer = Some(Drawer::Settings);
-                        }
-                    }
                     Drawer::Settings => {
                         let info = crate::settings::Info { layout: &self.layout, mouse_abs: self.mode == MouseMode::Absolute, mouse_pref: self.mouse_pref, paste_chord: self.opts.paste_chord.label(), transport: &self.opts.transport_desc };
-                        if let Some(ch) = self.settings.body(ui, ctx, &info, &mut self.termp, &mut self.upd, self.fw) {
+                        if let Some(ch) = self.settings.body(ui, ctx, &info, &mut self.termp, &mut self.share, &mut self.upd, self.fw) {
                             self.apply_settings_change(ctx, ch);
+                        }
+                        if std::mem::take(&mut self.settings.want_terminal) {
+                            self.drawer = Some(Drawer::Terminal);
                         }
                     }
                     Drawer::Tools => {

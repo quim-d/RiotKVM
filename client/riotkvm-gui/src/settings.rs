@@ -101,6 +101,7 @@ enum Tab {
     Light,
     Lang,
     Terminal,
+    Agents,
     Info,
 }
 
@@ -165,6 +166,8 @@ pub enum Change {
 }
 
 pub struct Settings {
+    /// Se ha pedido abrir el terminal (conectar un agente desde Ajustes › Agentes); la ventana lo consume.
+    pub want_terminal: bool,
     pub open: bool,
     tab: Tab,
     compat: Compat,
@@ -190,10 +193,11 @@ impl Settings {
             Some("lang") => Some(Tab::Lang),
             Some("info") => Some(Tab::Info),
             Some("terminal") => Some(Tab::Terminal),
+            Some("agents") | Some("agent") => Some(Tab::Agents),
             Some(_) => Some(Tab::Target),
             None => None,
         };
-        Settings { open: tab.is_some(), tab: tab.unwrap_or(Tab::Target), compat, env_note: env, light: Light::new(Led::load_saved().unwrap_or(Led::Auto)) }
+        Settings { open: tab.is_some(), tab: tab.unwrap_or(Tab::Target), compat, env_note: env, want_terminal: false, light: Light::new(Led::load_saved().unwrap_or(Led::Auto)) }
     }
 
     /// Luz reportada por la sesión (`Event::Led`): el estado real del dongle, o `None` si su firmware no la admite.
@@ -216,20 +220,26 @@ impl Settings {
         self.tab = Tab::Terminal;
     }
 
+    /// Abre Ajustes en Agentes.
+    pub fn show_agents(&mut self) {
+        self.tab = Tab::Agents;
+    }
+
     /// Abre Ajustes en Info (aviso de versión nueva).
     pub fn show_info(&mut self) {
         self.tab = Tab::Info;
     }
 
-    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, info: &Info, term: &mut crate::termpanel::TermPanel, upd: &mut crate::updates::Updates, fw: Option<riotkvm_core::FwVersion>) -> Option<Change> {
+    pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, info: &Info, term: &mut crate::termpanel::TermPanel, share: &mut crate::share::Share, upd: &mut crate::updates::Updates, fw: Option<riotkvm_core::FwVersion>) -> Option<Change> {
         // dos columnas: las secciones a la izquierda (caben las 7 sin partirse) y su contenido a la derecha
-        const TABS: [(Tab, Icon, &str); 7] = [
+        const TABS: [(Tab, Icon, &str); 8] = [
             (Tab::Target, Icon::Server, "s.tab_target"),
             (Tab::Look, Icon::Look, "s.tab_look"),
             (Tab::Keyboard, Icon::Keys, "s.tab_keyboard"),
             (Tab::Light, Icon::Light, "s.tab_light"),
             (Tab::Lang, Icon::Lang, "s.tab_lang"),
             (Tab::Terminal, Icon::Terminal, "s.tab_term"),
+            (Tab::Agents, Icon::Agent, "s.tab_agents"),
             (Tab::Info, Icon::Info, "s.tab_info"),
         ];
         let k = theme::tk();
@@ -253,6 +263,10 @@ impl Settings {
                     Tab::Lang => lang_tab(ui),
                     Tab::Terminal => {
                         term.settings_ui(ui);
+                        None
+                    }
+                    Tab::Agents => {
+                        self.want_terminal |= share.settings_ui(ui, term);
                         None
                     }
                     Tab::Info => {

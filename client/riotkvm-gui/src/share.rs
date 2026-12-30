@@ -13,12 +13,16 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 pub const STOP_HELP: &str = "Ctrl+Shift+F11";
+/// «Empezar en modo privado» (1/0), en el directorio de estado.
+const START_PRIVATE: &str = "private.txt";
 
 pub struct Share {
     control: Arc<Control>,
     /// `None` = no se comparte (mock, otro proceso ya lo hace o el socket falló).
     server: Option<Server>,
     pub error: Option<String>,
+    /// Empezar cada sesión en modo privado.
+    pub start_private: bool,
 }
 
 /// Lo que la ventana debe hacer tras un cambio de control.
@@ -46,10 +50,16 @@ impl Share {
         let control = Control::new(true);
         let c = ctx.clone();
         control.set_notify(move || c.request_repaint());
-        let mut s = Share { control: control.clone(), server: None, error: None };
+        let start_private = riotkvm_core::config::load(START_PRIVATE).is_some_and(|v| v.trim() == "1");
+        let mut s = Share { control: control.clone(), server: None, error: None, start_private };
         if enabled {
             match hub::serve(None, Arc::new(SessionHost::new(tx, control.clone())), Arc::new(TapScreen { tap }), control) {
-                Ok(Some(srv)) => s.server = Some(srv),
+                Ok(Some(srv)) => {
+                    s.server = Some(srv);
+                    if start_private {
+                        s.control.set_private(true);
+                    }
+                }
                 Ok(None) => s.error = Some(t("sh.other").into()),
                 Err(e) => s.error = Some(tf!("sh.err", e)),
             }
@@ -76,6 +86,19 @@ impl Share {
     /// ¿Se comparte con agentes? (sin servidor no hay pestaña ni cajón del agente).
     pub fn enabled(&self) -> bool {
         self.server.is_some()
+    }
+
+    /// ¿Hay un agente conectado (o que ha actuado hace poco)? Solo entonces sale el botón del modo privado.
+    pub fn agent_here(&self) -> bool {
+        self.server.is_some() && self.control.active_agent().is_some()
+    }
+
+    pub fn private(&self) -> bool {
+        self.control.private()
+    }
+
+    pub fn set_private(&self, on: bool) {
+        self.control.set_private(on);
     }
 
     /// Turno para la pestaña del vídeo. `None` si no hay agente ni se le ha quitado el control.
@@ -108,24 +131,41 @@ impl Share {
         Act::Uncapture
     }
 
-    /// Contenido del cajón «Agente»: modo privado, historial y permisos.
-    /// Devuelve `true` si se pide ir a Ajustes › Terminal (conectar un agente).
-    pub fn body(&mut self, ui: &mut egui::Ui) -> bool {
+    /// Ajustes › Agentes: el MCP en Claude Code y Codex, modo privado, permisos e historial.
+    /// Devuelve `true` si se pide abrir el terminal (conectar un agente).
+    pub fn settings_ui(&mut self, ui: &mut egui::Ui, term: &mut crate::termpanel::TermPanel) -> bool {
         let k = theme::tk();
+        let mut to_term = false;
+        term.mcp_rows(ui);
+        ui.add_space(10.0);
+        kit::section(ui, t("sh.private_title"));
         if self.server.is_none() {
             ui.label(RichText::new(self.error.clone().unwrap_or_else(|| t("sh.off").into())).color(k.dim));
+        } else {
+            let private = self.control.private();
+            if kit::option_card(ui, private, k.warn_fill, t("sh.private_now"), t("sh.private_tip"), |ui| {
+                crate::icons::show(ui, Icon::Private, 18.0, if private { theme::warn() } else { k.dim });
+            })
+            .clicked()
+            {
+                self.control.set_private(!private);
+            }
+        }
+        if ui.checkbox(&mut self.start_private, t("sh.start_private")).changed() {
+            riotkvm_core::config::save(START_PRIVATE, if self.start_private { "1" } else { "0" });
+        }
+        ui.label(RichText::new(t("sh.start_private_d")).size(12.0).color(k.dim));
+        ui.add_space(10.0);
+        kit::section(ui, t("sh.perm_title"));
+        term.trust_ui(ui);
+        ui.add_space(4.0);
+        if kit::tip(kit::Btn::danger(t("sh.forget")).small().show(ui), t("sh.forget"), t("sh.forget_tip"), &[], "").clicked() {
+            self.control.forget_permissions();
+        }
+        if self.server.is_none() {
             return false;
         }
-        let mut to_setup = false;
-        let private = self.control.private();
-        if kit::option_card(ui, private, k.accent, t("sh.private"), t("sh.private_tip"), |ui| {
-            let mut p = private;
-            ui.checkbox(&mut p, "");
-        })
-        .clicked()
-        {
-            self.control.set_private(!private);
-        }
+        ui.add_space(10.0);
         kit::section(ui, t("sh.history"));
         let h = self.control.history();
         if h.is_empty() {
@@ -134,28 +174,20 @@ impl Share {
             ui.label(RichText::new(t("sh.how")).color(k.dim));
             ui.add_space(6.0);
             if kit::Btn::new(t("sh.setup")).icon(Icon::Terminal).show(ui).clicked() {
-                to_setup = true;
+                to_term = true;
             }
-            ui.add_space(6.0);
         }
-        egui::ScrollArea::vertical().id_salt("agent-history").max_height(420.0).stick_to_bottom(true).show(ui, |ui| {
-            for e in &h {
-                let ago = e.at.elapsed().unwrap_or_default().as_secs();
-                let ago = if ago < 60 { format!("{ago} s") } else { format!("{} min", ago / 60) };
-                let (who, col): (&str, Color32) = if e.agent.is_empty() { (t("sh.you"), k.ok) } else { (&e.agent, k.agent) };
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(tf!("sh.ago", ago)).color(k.dim).size(12.0));
-                    ui.label(RichText::new(who).font(theme::bold(13.0)).color(col));
-                    ui.label(&e.what);
-                });
-                ui.separator();
-            }
-        });
-        ui.add_space(6.0);
-        if kit::tip(kit::Btn::danger(t("sh.forget")).show(ui), t("sh.forget"), t("sh.forget_tip"), &[], "").clicked() {
-            self.control.forget_permissions();
+        for e in h.iter().rev().take(60) {
+            let ago = e.at.elapsed().unwrap_or_default().as_secs();
+            let ago = if ago < 60 { format!("{ago} s") } else { format!("{} min", ago / 60) };
+            let (who, col): (&str, Color32) = if e.agent.is_empty() { (t("sh.you"), k.ok) } else { (&e.agent, k.agent) };
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(tf!("sh.ago", ago)).color(k.dim).size(12.0));
+                ui.label(RichText::new(who).font(theme::bold(13.0)).color(col));
+                ui.label(&e.what);
+            });
         }
-        to_setup
+        to_term
     }
 
     /// Petición de permiso de un agente (diálogo centrado).

@@ -47,6 +47,8 @@ pub enum Icon {
     Info,
     /// Flecha en círculo: volver a buscar / reintentar.
     Refresh,
+    /// Parche en el ojo: modo privado (el agente no ve).
+    Private,
 }
 
 impl Icon {
@@ -74,6 +76,7 @@ impl Icon {
             Icon::Lang => "lang",
             Icon::Info => "info",
             Icon::Refresh => "refresh",
+            Icon::Private => "private",
         }
     }
 
@@ -100,6 +103,7 @@ impl Icon {
             Icon::Lang => "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M3.3 9.5h17.4 M3.3 14.5h17.4 M12 3c-2.4 2.6-3.6 5.6-3.6 9s1.2 6.4 3.6 9 M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9",
             Icon::Info => "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M12 11v5.5 M12 7.6v.01",
             Icon::Refresh => "M19.5 12a7.5 7.5 0 1 1-2.2-5.3 M19.5 4v4.5H15",
+            Icon::Private => "M3 7l18 7 M5 7.8l6 2.3v3.4a3 3 0 0 1-6 0z M16.5 15.2a1.7 1.7 0 1 0 0 3.4a1.7 1.7 0 1 0 0-3.4",
             Icon::Skull => "M5 11a7 7 0 1 1 14 0v3l-2 1v3H7v-3l-2-1z M10 18v-2 M12 18v-2 M14 18v-2",
         }
     }

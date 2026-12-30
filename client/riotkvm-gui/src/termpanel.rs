@@ -192,7 +192,7 @@ impl TermPanel {
         open_settings
     }
 
-    /// Ajustes › Terminal: perfil, orden propia, confianza, tamaño de letra y el MCP en Claude Code y Codex.
+    /// Ajustes › Terminal: perfil, orden propia y tamaño de letra (lo de los agentes está en Ajustes › Agentes).
     pub fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         kit::section(ui, t("tm.profile"));
@@ -224,13 +224,6 @@ impl TermPanel {
             }
         }
         ui.add_space(8.0);
-        kit::section(ui, t("tm.perm"));
-        let r = ui.checkbox(&mut self.trust, t("tm.trust"));
-        if r.changed() {
-            self.save();
-        }
-        ui.label(egui::RichText::new(t("tm.trust_d")).size(12.0).color(theme::tk().dim));
-        ui.add_space(8.0);
         kit::section(ui, t("tm.font"));
         let before = self.font;
         ui.add(egui::Slider::new(&mut self.font, crate::term::FONT_MIN..=crate::term::FONT_MAX).step_by(1.0).suffix(" pt"));
@@ -238,8 +231,14 @@ impl TermPanel {
         if self.font != before {
             self.save();
         }
-        ui.add_space(8.0);
-        self.mcp_rows(ui);
+    }
+
+    /// «Confiar en este terminal» (Ajustes › Agentes).
+    pub fn trust_ui(&mut self, ui: &mut egui::Ui) {
+        if ui.checkbox(&mut self.trust, t("tm.trust")).changed() {
+            self.save();
+        }
+        ui.label(egui::RichText::new(t("tm.trust_d")).size(12.0).color(theme::tk().dim));
     }
 
     /// El terminal en todo el cajón, con una línea al pie. Devuelve `true` si se ha pulsado estando capturado (la
@@ -290,7 +289,7 @@ impl TermPanel {
 
 impl TermPanel {
     /// Una fila por cliente: si tiene el MCP `riotkvm` y si apunta a esta versión; botón para instalarlo o ponerlo al día.
-    fn mcp_rows(&mut self, ui: &mut egui::Ui) {
+    pub fn mcp_rows(&mut self, ui: &mut egui::Ui) {
         use crate::mcpinst::{Client, State};
         let k = theme::tk();
         let ctx = ui.ctx().clone();
