@@ -71,6 +71,8 @@ pub struct TermPanel {
     term: Option<Terminal>,
     running: Profile,
     profile: Profile,
+    /// Orden propia con la que se abrió el terminal (para reabrirlo solo si cambia).
+    ran_custom: String,
     custom: String,
     /// Dar permiso sin preguntar a lo lanzado desde aquí (solo esta sesión de la ventana). Por defecto no.
     pub trust: bool,
@@ -95,7 +97,7 @@ impl TermPanel {
         let trust = l.next().map(|s| s.trim() == "1").unwrap_or(false);
         let width = l.next().and_then(|s| s.trim().parse().ok()).unwrap_or(560.0f32).clamp(360.0, 1400.0);
         let font = l.next().and_then(|s| s.trim().parse().ok()).unwrap_or(crate::term::FONT).clamp(crate::term::FONT_MIN, crate::term::FONT_MAX);
-        TermPanel { term: None, running: profile, profile, custom, trust, width, font, resized: false, err: None, focused: false, mcp: crate::mcpinst::McpInst::new(mcp_path()) }
+        TermPanel { ran_custom: String::new(), term: None, running: profile, profile, custom, trust, width, font, resized: false, err: None, focused: false, mcp: crate::mcpinst::McpInst::new(mcp_path()) }
     }
 
     fn save(&self) {
@@ -148,6 +150,7 @@ impl TermPanel {
             Ok(t) => {
                 self.term = Some(t);
                 self.running = p;
+                self.ran_custom = self.custom.clone();
             }
             Err(e) => self.err = Some(e),
         }
@@ -163,8 +166,7 @@ impl TermPanel {
             open_settings = true;
         }
         let alive = self.term.as_ref().is_some_and(|t| t.exited.is_none());
-        let changed = self.profile != self.running;
-        let label = if changed && alive { tf!("tm.switch", self.profile.label()) } else if alive { t("tm.restart").to_string() } else { tf!("tm.open", self.profile.label()) };
+        let label = if alive { t("tm.restart").to_string() } else { tf!("tm.open", self.profile.label()) };
         let r = kit::Btn::new(label).small().show(ui);
         if kit::tip(r, t("tm.restart"), if alive { t("tm.restart_d") } else { "" }, &[], "").clicked() {
             self.start(&ctx);
@@ -181,12 +183,11 @@ impl TermPanel {
         });
         // el logo de lo que se abre, junto al selector (right_to_left: queda a su izquierda)
         self.profile.mark(ui, 16.0, ink);
+        // elegir otro perfil lo abre al momento: los agentes retoman su sesión con su propio resume
         if pick != self.profile {
             self.profile = pick;
             self.save();
-            if !alive {
-                self.start(&ctx);
-            }
+            self.start(&ctx);
         }
         open_settings
     }
@@ -203,20 +204,23 @@ impl TermPanel {
                 p.mark(ui, 18.0, if on { theme::tk().ink } else { theme::tk().dim });
             })
             .clicked()
+                && !on
             {
                 self.profile = p;
                 self.save();
+                if self.term.is_some() && (p != Profile::Custom || !self.custom.trim().is_empty()) {
+                    self.start(&ctx);
+                }
             }
         }
         if self.profile == Profile::Custom {
             let r = ui.add(egui::TextEdit::singleline(&mut self.custom).hint_text(t("tm.custom_hint")).font(theme::mono(12.5)).desired_width(f32::INFINITY));
             if r.lost_focus() {
                 self.save();
-            }
-        }
-        if self.profile != self.running && self.term.is_some() {
-            if kit::Btn::new(tf!("tm.switch", self.profile.label())).small().show(ui).clicked() {
-                self.start(&ctx);
+                // con otra orden propia, se abre la nueva al salir del campo
+                if self.term.is_some() && !self.custom.trim().is_empty() && (self.running != Profile::Custom || self.ran_custom != self.custom) {
+                    self.start(&ctx);
+                }
             }
         }
         ui.add_space(8.0);

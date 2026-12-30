@@ -440,7 +440,6 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("tm.custom_hint", ["ordre, p. ex. aider --model ...", "orden, p. ej. aider --model ...", "command, e.g. aider --model ..."]),
     ("tm.custom_empty", ["Escriu l'ordre que vols obrir.", "Escribe la orden que quieres abrir.", "Type the command to open."]),
     ("tm.open", ["Obrir {0}", "Abrir {0}", "Open {0}"]),
-    ("tm.switch", ["Canviar a {0}", "Cambiar a {0}", "Switch to {0}"]),
     ("tm.restart", ["Reiniciar", "Reiniciar", "Restart"]),
     ("tm.restart_d", ["Tanca la sessió d'ara i n'obre una de nova.", "Cierra la sesión actual y abre una nueva.", "Closes the current session and opens a new one."]),
     ("tm.trust", ["Confiar en aquest terminal", "Confiar en este terminal", "Trust this terminal"]),
