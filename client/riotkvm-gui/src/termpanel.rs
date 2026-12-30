@@ -263,25 +263,18 @@ impl TermPanel {
         let ring = k.accent;
         self.focused = false;
         if let Some(term) = self.term.as_mut() {
-            let h = (ui.available_height() - foot_h - 6.0).max(80.0);
+            // pie solo cuando el proceso ha terminado (el foco ya lo marca el borde del terminal)
+            let foot = if term.exited.is_some() { foot_h + 6.0 } else { 0.0 };
+            let h = (ui.available_height() - foot).max(80.0);
             ui.allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
                 let r = term.ui(ui, &pal, ring, keys_ok, self.font);
                 self.focused = r.has_focus();
                 want = !keys_ok && (r.clicked() || r.drag_started());
             });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let (txt, col) = if let Some(code) = &term.exited {
-                    (tf!("tm.exited", code), k.dim)
-                } else if self.focused && keys_ok {
-                    (t("tm.kbd_here").to_string(), k.accent)
-                } else {
-                    (t("tm.kbd_click").to_string(), k.dim)
-                };
-                let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                kit::dot(ui.painter(), dot.center(), col, self.focused && keys_ok);
-                ui.add(egui::Label::new(egui::RichText::new(txt).size(11.5).color(col)).truncate());
-            });
+            if let Some(code) = &term.exited {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(egui::RichText::new(tf!("tm.exited", code)).size(11.5).color(k.dim)).truncate());
+            }
         }
         want
     }
@@ -360,7 +353,7 @@ pub fn palette() -> Palette {
     } else if theme::current() == theme::Theme::Claro {
         Palette {
             // tema claro: fondo blanco como los paneles, tinta y acentos de la GUI; ANSI oscurecidos para leerse sobre blanco
-            ansi: [c(28, 33, 43), c(200, 40, 52), c(22, 135, 80), c(150, 105, 0), k.accent, c(125, 70, 210), c(0, 128, 150), c(110, 118, 132), c(88, 98, 118), c(225, 60, 72), c(30, 160, 100), c(180, 130, 0), c(60, 120, 230), c(150, 100, 235), c(0, 150, 175), c(28, 33, 43)],
+            ansi: [c(20, 24, 32), c(170, 20, 35), c(10, 105, 55), c(115, 75, 0), c(20, 80, 200), c(100, 40, 180), c(0, 95, 115), c(70, 78, 92), c(60, 68, 84), c(190, 30, 45), c(15, 120, 65), c(130, 90, 0), c(30, 90, 215), c(115, 55, 200), c(0, 110, 130), c(20, 24, 32)],
             bg: k.surface,
             fg: k.ink,
             cursor: k.accent,

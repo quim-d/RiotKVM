@@ -682,7 +682,7 @@ fn shell_quote(s: &str) -> String {
 }
 
 /// Contraste mínimo (como el de iTerm): los programas pintan con colores fijos pensados para fondo oscuro (los grises de
-/// Claude Code, por ejemplo) y en el tema claro no se leían. Si el texto no llega a 4,5:1 (WCAG AA) contra su fondo, se
+/// Claude Code, por ejemplo) y en el tema claro no se leían. Si el texto no llega a 7:1 (WCAG AAA) contra su fondo, se
 /// oscurece o aclara, manteniendo el tono, hasta llegar.
 fn min_contrast(fg: Color32, bg: Color32) -> Color32 {
     fn lum(c: Color32) -> f32 {
@@ -693,7 +693,7 @@ fn min_contrast(fg: Color32, bg: Color32) -> Color32 {
         0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
     }
     let ratio = |a: f32, b: f32| (a.max(b) + 0.05) / (a.min(b) + 0.05);
-    const MIN: f32 = 4.5;
+    const MIN: f32 = 7.0;
     let lb = lum(bg);
     if ratio(lum(fg), lb) >= MIN {
         return fg;

@@ -481,8 +481,6 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("tm.no_share", ["Aquesta finestra no comparteix el dongle: l'agent no el veurà.", "Esta ventana no comparte el dongle: el agente no lo verá.", "This window isn't sharing the dongle: the agent won't see it."]),
     ("tm.err", ["No s'ha pogut obrir: {0}", "No se ha podido abrir: {0}", "Couldn't open: {0}"]),
     ("tm.exited", ["Procés acabat ({0})", "Proceso terminado ({0})", "Process ended ({0})"]),
-    ("tm.kbd_here", ["El teclat va al terminal", "El teclado va al terminal", "Keyboard goes to the terminal"]),
-    ("tm.kbd_click", ["Clic aquí per escriure; clic al vídeo per al servidor", "Clic aquí para escribir; clic en el vídeo para el servidor", "Click here to type; click the video for the server"]),
     ("tip.settings", ["Ratolí, tema, teclat, llum, idioma i terminal.", "Ratón, tema, teclado, luz, idioma y terminal.", "Mouse, theme, keyboard, light, language and terminal."]),
     ("tip.repeat", ["Prem la tecla cada interval, per entrar a la BIOS o al menú.", "Pulsa la tecla cada intervalo, para entrar en la BIOS o el menú.", "Presses the key on a timer, to reach the BIOS or boot menu."]),
     ("md.c_t", ["Full", "Full", "Full"]),
