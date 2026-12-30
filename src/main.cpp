@@ -10,6 +10,7 @@
 #include "kvm_mode.h"
 #include "led_cfg.h"
 #include "dev_name.h"
+#include "owners.h"
 #include "ble_link.h"
 #include "version.h"
 #include "ui_lcd.h"   // LCD/LED: dueno lcd-dev (src/ui_lcd.*), tarea propia
@@ -60,12 +61,12 @@ static void cdcEvent(void*, esp_event_base_t, int32_t id, void* d) {
 
 // ---- protocolo de texto por CDC (prueba; la base del protocolo BLE). Ver docs/PROTOCOL.md ----
 static void reply(const char* s) {
-  char b[360]; int n = snprintf(b, sizeof b, "%s\r\n", s);
+  char b[480]; int n = snprintf(b, sizeof b, "%s\r\n", s);
   if (n > 0) cdc->write((const uint8_t*)b, (size_t)n < sizeof b ? n : sizeof b - 1);
 }
 static void replyf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void replyf(const char* fmt, ...) {
-  char b[360]; va_list ap; va_start(ap, fmt); int n = vsnprintf(b, sizeof b - 2, fmt, ap); va_end(ap);
+  char b[480]; va_list ap; va_start(ap, fmt); int n = vsnprintf(b, sizeof b - 2, fmt, ap); va_end(ap);
   if (n < 0) return;
   if ((size_t)n > sizeof b - 3) n = sizeof b - 3;
   b[n++] = '\r'; b[n++] = '\n'; cdc->write((const uint8_t*)b, n);
@@ -153,6 +154,37 @@ static void cmd(char* l, size_t len, int64_t evUs) {
     char nm[devname::MAX_LEN + 1];
     if (!*args) { devname::get(nm, sizeof nm); replyf("name=%s", nm); return; }
     reply(devname::set((const uint8_t*)args, strlen(args)) ? "ok" : "err range");
+  } else if (!strcmp(c, "owners")) {   // una linea por propietario y `owners=N` al final (por cable no hay autenticacion)
+    int n = 0;
+    for (int s = 0; s < owners::MAX; s++) {
+      owners::Owner o; if (!owners::get(s, &o)) continue;
+      char h[2 * owners::CID_LEN + 1]; owners::hex(o.cid, owners::CID_LEN, h);
+      replyf("slot=%d id=%s name=%s", s, h, o.name); n++;
+    }
+    replyf("owners=%d", n);
+  } else if (!strcmp(c, "pair")) {     // pair <client_id hex16> <pub_c hex64> <nombre>: empareja sin BOOT (el cable es acceso fisico)
+    uint8_t cid[owners::CID_LEN], pub[owners::PUB_LEN], pubD[owners::PUB_LEN];
+    auto unhex = [](const char* p, uint8_t* o, size_t n) {
+      for (size_t i = 0; i < 2 * n; i++) if (!isxdigit((unsigned char)p[i])) return false;
+      if (p[2 * n] != ' ') return false;
+      for (size_t i = 0; i < n; i++) { char t[3] = {p[2 * i], p[2 * i + 1], 0}; o[i] = (uint8_t)strtoul(t, nullptr, 16); }
+      return true;
+    };
+    size_t al = strlen(args);
+    if (al < 16 + 1 + 64 + 2 || !unhex(args, cid, owners::CID_LEN) || !unhex(args + 17, pub, owners::PUB_LEN)) { reply("err args"); return; }
+    const char* nm = args + 17 + 65;
+    owners::PairRes pr = owners::pair(cid, pub, (const uint8_t*)nm, strlen(nm), pubD, false);
+    if (pr == owners::P_FULL) { reply("err full"); return; }
+    if (pr == owners::P_RANGE) { reply("err range"); return; }
+    if (pr != owners::P_OK) { reply("err crypto"); return; }
+    char hp[2 * owners::PUB_LEN + 1], hi[2 * owners::ID_LEN + 1];
+    owners::hex(pubD, owners::PUB_LEN, hp); owners::hex(owners::dongleId(), owners::ID_LEN, hi);
+    replyf("pair=%s id=%s", hp, hi);
+  } else if (!strcmp(c, "forget")) {   // forget <slot> | forget all
+    if (!strcmp(args, "all")) { owners::forgetAll(); reply("ok"); return; }
+    long sl; if (num(1, 1) != 1) { reply("err args"); return; }
+    sl = v[0];
+    reply(owners::forget((int)sl) ? "ok" : "err range");
   } else if (!strcmp(c, "log")) {
     for (uint32_t i = 0; i < logLen; i += 200) { char t[205]; uint32_t k = logLen - i > 200 ? 200 : logLen - i; memcpy(t, logBuf + i, k); t[k] = 0; for (char* q = t; *q; q++) if (*q < 32) *q = 0x7c; reply(t); }
     if (!logLen) reply("(vacio)");
@@ -182,16 +214,17 @@ static void cmd(char* l, size_t len, int64_t evUs) {
     kvmhid::releaseAllNow(); reply("ok"); delay(100);
     REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT); esp_restart();
   } else if (!strcmp(c, "status")) {
-    replyf("host=%d leds=0x%02X hidready=%d susp=%d proto=%s sd=%d mode=%c ble=%d mtu=%u ble_itvl_ms=%.2f", tud_mounted() ? 1 : 0, kvmhid::leds(),
+    replyf("host=%d leds=0x%02X hidready=%d susp=%d proto=%s sd=%d mode=%c ble=%d ble_conns=%d mtu=%u ble_itvl_ms=%.2f", tud_mounted() ? 1 : 0, kvmhid::leds(),
            tud_hid_n_ready(0) ? 1 : 0, tud_suspended() ? 1 : 0, kvmhid::bootProtocol() ? "boot" : "report", sdmsc::ready() ? 1 : 0,
-           kvmmode::letter(), blelink::connected() ? 1 : 0, blelink::mtu(), blelink::itvlUnits() * 1.25);
+           kvmmode::letter(), blelink::connected() ? 1 : 0, blelink::conns(), blelink::mtu(), blelink::itvlUnits() * 1.25);
   } else if (!strcmp(c, "info")) {
     const uint8_t* cd = tud_descriptor_configuration_cb(0);
     char bd[80]; blelink::diag(bd, sizeof bd);
     char ld[16]; ledcfg::describe(ld, sizeof ld);
     char nm[devname::MAX_LEN + 1]; devname::get(nm, sizeof nm);
-    replyf("fw=" RIOTKVM_FW_VERSION " name=%s proto=" RIOTKVM_STR(RIOTKVM_BLE_PROTO) " mode=%c led=%s rst=%d crashes=%lu safe=%d ble_started=%d [%s] build=\"%s %s\" sd_mb=%lu boot_sd_ms=%lu boot_usb_ms=%lu sd_init_ms=%lu ui_t0=%lu ui_splash_ms=%lu ui_frame_us_max=%lu cfg_len=%u n_itf=%u",
-           nm, kvmmode::letter(), ld, (int)rstReason, (unsigned long)crashCount, safeMode ? 1 : 0, bleStarted ? 1 : 0, bd, __DATE__, __TIME__,
+    char did[2 * owners::ID_LEN + 1]; owners::hex(owners::dongleId(), owners::ID_LEN, did);
+    replyf("fw=" RIOTKVM_FW_VERSION " name=%s proto=" RIOTKVM_STR(RIOTKVM_BLE_PROTO) " id=%s owners=%d pairing=%d mode=%c led=%s rst=%d crashes=%lu safe=%d ble_started=%d [%s] build=\"%s %s\" sd_mb=%lu boot_sd_ms=%lu boot_usb_ms=%lu sd_init_ms=%lu ui_t0=%lu ui_splash_ms=%lu ui_frame_us_max=%lu cfg_len=%u n_itf=%u",
+           nm, did, owners::count(), owners::pairing() ? 1 : 0, kvmmode::letter(), ld, (int)rstReason, (unsigned long)crashCount, safeMode ? 1 : 0, bleStarted ? 1 : 0, bd, __DATE__, __TIME__,
            (unsigned long)(sdmsc::sectors() / 2048), (unsigned long)bootSdMs, (unsigned long)bootUsbMs, (unsigned long)sdmsc::initMs(),
            (unsigned long)ui::firstFrameMs(), (unsigned long)ui::splashMs(), (unsigned long)ui::frameUsMax(),
            cd ? cd[2] | (cd[3] << 8) : 0, cd ? cd[4] : 0);
@@ -214,12 +247,14 @@ static void cmd(char* l, size_t len, int64_t evUs) {
   } else if (!strcmp(c, "stats")) {
     if (*args == 'r') { kvmhid::resetStats(); sdmsc::resetStats(); blelink::resetStats(); lat = Lat{}; reply("ok"); return; }
     const kvmhid::Stats& h = kvmhid::stats(); const sdmsc::Stats& s = sdmsc::stats();
-    replyf("cmd_n=%lu cmd_avg_us=%lu cmd_max_us=%lu snd_n=%lu snd_fail=%lu snd_avg_us=%lu snd_max_us=%lu bootdrop=%lu ble_w=%lu ble_rec=%lu ble_drop=%lu ble_bad=%lu ble_conn=%lu ble_disp=%lu",
+    replyf("cmd_n=%lu cmd_avg_us=%lu cmd_max_us=%lu snd_n=%lu snd_fail=%lu snd_avg_us=%lu snd_max_us=%lu bootdrop=%lu ble_w=%lu ble_rec=%lu ble_drop=%lu ble_bad=%lu ble_conn=%lu ble_disp=%lu ble_auth=%lu ble_authfail=%lu ble_unauth=%lu ble_badblk=%lu ble_toobig=%lu",
            (unsigned long)lat.n, (unsigned long)(lat.n ? lat.sum / lat.n : 0), (unsigned long)lat.max,
            (unsigned long)h.sent, (unsigned long)h.failed, (unsigned long)(h.sent ? h.sendUsSum / h.sent : 0),
            (unsigned long)h.sendUsMax, (unsigned long)h.bootDropped,
            (unsigned long)blelink::stats().writes, (unsigned long)blelink::stats().records, (unsigned long)blelink::stats().dropped,
-           (unsigned long)(blelink::stats().malformed + blelink::stats().unknown), (unsigned long)blelink::stats().connects, (unsigned long)blelink::stats().displaced);
+           (unsigned long)(blelink::stats().malformed + blelink::stats().unknown), (unsigned long)blelink::stats().connects, (unsigned long)blelink::stats().displaced,
+           (unsigned long)blelink::stats().auths, (unsigned long)blelink::stats().authFails, (unsigned long)blelink::stats().unauth,
+           (unsigned long)blelink::stats().badBlocks, (unsigned long)blelink::stats().tooBig);
     replyf("sd_rd=%lu sd_wr=%lu sd_kb=%lu sd_err=%lu sd_retry=%lu sd_reinit=%lu sd_op_max_us=%lu sd_cb_max_us=%lu",
            (unsigned long)s.reads, (unsigned long)s.writes, (unsigned long)(s.bytes / 1024), (unsigned long)s.errors,
            (unsigned long)s.retries, (unsigned long)s.reinits, (unsigned long)s.opUsMax, (unsigned long)s.cbUsMax);
@@ -276,6 +311,7 @@ void setup() {
   kvmmode::load();
   ledcfg::load();
   devname::load();
+  owners::load();                    // propietarios (NVS) y dongle_id
   USB.PID(kvmmode::pid());           // un PID por modo: Windows no mezcla drivers
   USB.usbAttributes(TUSB_DESC_CONFIG_ATT_SELF_POWERED | TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP);
 
@@ -295,15 +331,29 @@ void setup() {
   ui::begin();                       // splash + estado en su tarea (prioridad 0, nucleo 1); no bloquea
 }
 
-// boton BOOT (GPIO0): pulsacion corta (30 ms..1 s, al soltar) cicla A->B->C
+// boton BOOT (GPIO0), docs/PROPIEDAD.md:
+// - pulsacion corta (30 ms..1 s, al soltar): cicla A->B->C, como siempre;
+// - mantenido 2,5 s: la pantalla avisa («suelta: emparejar / sigue: borrar»); soltar antes de 10 s abre 60 s de
+//   emparejamiento;
+// - mantenido 10 s: borra todos los propietarios (queda en emparejamiento automatico) sin esperar a soltar.
+// Soltar entre 1 y 2,5 s no hace nada. El modo descarga del ESP32 (BOOT al arrancar) solo se lee en el reset.
 static void button() {
+  using owners::BTN_PAIR_MS; using owners::BTN_WIPE_MS;
   static uint32_t downAt = 0;
+  static uint8_t stage = 0;          // 0 = nada aun, 1 = aviso (>= 2,5 s), 2 = ya borrado
   bool dn = digitalRead(0) == LOW;
   uint32_t now = millis();
-  if (dn && !downAt) downAt = now ? now : 1;
-  else if (!dn && downAt) {
+  if (dn && !downAt) { downAt = now ? now : 1; stage = 0; }
+  else if (dn && downAt) {
+    uint32_t d = now - downAt;
+    if (stage == 0 && d >= BTN_PAIR_MS) stage = 1;
+    if (stage == 1 && d >= BTN_WIPE_MS) { stage = 2; owners::forgetAll(); }
+    ui::hold(stage == 1 ? d : 0);
+  } else if (!dn && downAt) {
     uint32_t d = now - downAt; downAt = 0;
-    if (d >= 30 && d < 1000) { ui::course("BCA"[kvmmode::current()]); kvmmode::requestNext(); }
+    if (stage == 1) owners::openPairing();
+    else if (stage == 0 && d >= 30 && d < 1000) { ui::course("BCA"[kvmmode::current()]); kvmmode::requestNext(); }
+    stage = 0; ui::hold(0);
   }
 }
 
@@ -318,6 +368,7 @@ void loop() {
   button();
   kvmmode::service();
   ledcfg::service();
+  owners::service();
   sdmsc::consumeChange();
   if (!bleStarted && !safeMode && millis() >= BLE_START_DELAY_MS) { bleStarted = true; blelink::begin(loopTask); }
   if (millis() > 10000 && crashCount) crashCount = 0;   // arranque estable

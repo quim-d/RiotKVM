@@ -11,6 +11,7 @@
 #include "ble_link.h"
 #include "led_cfg.h"
 #include "dev_name.h"
+#include "owners.h"
 
 namespace ui {
 namespace {
@@ -41,6 +42,7 @@ constexpr int BH = 20;
 TaskHandle_t task = nullptr;
 volatile uint32_t wakeAt = 0, tFirst = 0, tSplash = 0, usMax = 0, tInitMs = 0, statsT0 = 0;
 volatile char courseTo = 0;
+volatile uint32_t holdMs = 0;        // BOOT mantenido (lo escribe loop() via hold())
 Stats st{};                          // contadores de coste: solo los escribe la tarea UI
 
 // ---- paleta (RGB565) ----
@@ -183,14 +185,16 @@ struct Layout { uint8_t n, type[4], top[4], h; };
 const Layout LAYOUT[3] = { { 2, { R_SD, R_USB }, { 22, 40 }, 16 },
                            { 3, { R_BLE, R_USB, R_HID }, { 14, 28, 42 }, 14 },
                            { 4, { R_BLE, R_SD, R_USB, R_HID }, { 13, 26, 39, 52 }, 13 } };
-struct Snap { bool ble, hidSeen, sdFail, sdReady; uint32_t sdSectors; uint8_t usb; } sn{};   // estado a dibujar
+struct Snap { bool ble, hidSeen, sdFail, sdReady, pairAuto; uint32_t sdSectors; uint8_t usb; } sn{};   // estado a dibujar
 uint8_t shownMode = 0;
 
 void rowText(int y, uint8_t type) {
   const char *tg = "", *msg = ""; uint16_t tc = C_GREEN, mc = C_CYAN; char buf[12];
   const char* tag = type == R_BLE ? "ble" : type == R_SD ? "sd" : type == R_USB ? "usb" : "hid";
   switch (type) {
-    case R_BLE: if (sn.ble) { tg = "[ OK ]"; msg = "linked"; mc = C_MAG; } else { tg = "[ .. ]"; tc = C_AMBER; msg = "scan"; mc = C_AMBER; } break;
+    case R_BLE: if (sn.ble) { tg = "[ OK ]"; msg = "linked"; mc = C_MAG; }
+                else if (sn.pairAuto) { tg = "[PAIR]"; tc = C_MAG; msg = "nuevo"; mc = C_MAG; }   // sin propietarios: cualquiera empareja
+                else { tg = "[ .. ]"; tc = C_AMBER; msg = "scan"; mc = C_AMBER; } break;
     case R_SD:
       if (sn.sdReady) { tg = "[ OK ]"; snprintf(buf, sizeof buf, "%.1fG", sn.sdSectors / 2.0 / 1024 / 1024); msg = buf; }
       else { tg = "[FAIL]"; tc = C_RED; msg = "no card"; mc = C_RED; } break;
@@ -224,11 +228,57 @@ void composeCourse() {
   char b[3] = { courseTo, 0, 0 }; TX(10, 26, b, ac, 2); TX(34, 30, "->", C_GREY); TX(52, 30, modeName(to), ac);
   TX(10, 54, "re-enumerando USB", C_GREY);
 }
-enum { SC_SPLASH, SC_STATUS, SC_COURSE };
+// ---- propiedad (docs/PROPIEDAD.md): avisos a pantalla completa con marco, como «cambiando rumbo» ----
+void frame(uint16_t c) { FR(0, 0, SW, 1, c); FR(0, SH - 1, SW, 1, c); FR(0, 0, 1, SH, c); FR(SW - 1, 0, 1, SH, c); }
+void bar(int y, uint32_t num, uint32_t den, uint16_t c) {   // barra de progreso 140 px
+  FR(10, y, 140, 4, C_DGREEN);
+  int w = den ? (int)(140 * (num > den ? den : num) / den) : 0;
+  FR(10, y, w, 4, c);
+}
+void asciiName(const char* in, char* out, size_t n) {       // Font0 solo pinta ASCII: el resto como '?'
+  size_t k = 0;
+  for (; in[k] && k < n - 1; k++) out[k] = ((uint8_t)in[k] >= 0x20 && (uint8_t)in[k] < 0x7F) ? in[k] : '?';
+  out[k] = 0;
+}
+void composeHold() {   // BOOT mantenido 2,5..10 s
+  uint32_t h = holdMs, left = h >= owners::BTN_WIPE_MS ? 0 : (owners::BTN_WIPE_MS - h + 999) / 1000;
+  spr.fillScreen(TFT_BLACK); frame(C_AMBER);
+  TX(10, 8, "! BOOT MANTENIDO", C_AMBER);
+  TX(10, 26, "suelta: emparejar", C_MAG);
+  char b[24]; snprintf(b, sizeof b, "sigue:  borrar %lus", (unsigned long)left); TX(10, 40, b, C_RED);
+  bar(60, h - owners::BTN_PAIR_MS, owners::BTN_WIPE_MS - owners::BTN_PAIR_MS, C_RED);
+}
+void composePair() {   // ventana de 60 s
+  uint32_t ms = owners::pairingLeftMs(), s = (ms + 999) / 1000;
+  spr.fillScreen(TFT_BLACK); frame(C_MAG);
+  TX(10, 6, "EMPAREJANDO", C_MAG, 2);
+  char b[8]; snprintf(b, sizeof b, "%lus", (unsigned long)s); TX(10, 28, b, C_WHITE, 2);
+  TX(10, 50, "conecta desde el PC", C_CYAN);
+  bar(66, ms, owners::PAIR_MS, C_MAG);
+}
+void composeNotice() {
+  char nm[owners::MAX_NAME + 1] = "", an[owners::MAX_NAME + 1];
+  int k = owners::notice(nm, sizeof nm);
+  spr.fillScreen(TFT_BLACK);
+  if (k == 2) {
+    frame(C_RED);
+    TX(10, 14, "PROPIETARIOS", C_RED, 2); TX(10, 34, "BORRADOS", C_RED, 2);
+    TX(10, 58, "emparejamiento libre", C_GREY);
+  } else {
+    frame(C_GREEN);
+    TX(10, 10, "Emparejado:", C_GREEN);
+    asciiName(nm, an, sizeof an); TX(10, 28, an, C_WHITE);   // hasta 24 caracteres: 144 px
+    TX(10, 54, "propietario guardado", C_GREY);
+  }
+}
+enum { SC_SPLASH, SC_STATUS, SC_COURSE, SC_HOLD, SC_PAIR, SC_NOTICE };
 uint32_t splashT = 0;
 void compose(int sc) {
   if (sc == SC_STATUS) composeStatus();
   else if (sc == SC_COURSE) composeCourse();
+  else if (sc == SC_HOLD) composeHold();
+  else if (sc == SC_PAIR) composePair();
+  else if (sc == SC_NOTICE) composeNotice();
   else {
     spr.fillScreen(TFT_BLACK);
 #if UI_SPLASH_VARIANT == 1
@@ -262,7 +312,7 @@ void noteFrame(int64_t a) {
 
 uint32_t rowKey(uint8_t type) {
   switch (type) {
-    case R_BLE: return sn.ble;
+    case R_BLE: return sn.ble | (sn.pairAuto << 1);
     case R_SD: return sn.sdReady ? 1 + (sn.sdSectors >> 11) : 0;
     case R_USB: return sn.usb;
     default: return sn.hidSeen;
@@ -298,7 +348,7 @@ void uiTask(void*) {
 
   uint32_t lastSent = kvmhid::stats().sent, lastRec = blelink::stats().records, busyUntil = 0, lastSig = 0xFFFFFFFF;
   uint32_t keys[4] = {0, 0, 0, 0}, ledGen = ledcfg::gen(), nameGen = devname::gen(); bool needFull = true;
-  uint8_t bl = 100; bool shownCourse = false;
+  uint8_t bl = 100; bool shownCourse = false; uint32_t shownOv = 0;
   for (;;) {
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));                   // dormir: course() la despierta; si no, sondeo barato cada 100 ms
     int64_t wa = esp_timer_get_time(); st.wakeups++;
@@ -318,11 +368,27 @@ void uiTask(void*) {
     if (lg != ledGen) { ledGen = lg; if (lastSig != 0xFFFFFFFF) ledUpdate(sn.ble, sn.sdFail); }
     uint32_t ng = devname::gen();
     if (ng != nameGen) { nameGen = ng; needFull = true; }      // nombre nuevo: cabecera
+    // Avisos de propiedad: BOOT mantenido, «Emparejado»/«borrados» y la cuenta atras del emparejamiento. Se pintan
+    // aunque haya actividad HID (son respuesta a la mano del usuario) pero solo al cambiar: <= 4 fotogramas/s.
+    if (!courseTo) {
+      int ov = 0; uint32_t ok = 0, hm = holdMs, pl;
+      if (hm) { ov = SC_HOLD; ok = 1u << 28 | hm / 250; }
+      else if (int k = owners::notice(nullptr, 0)) { ov = SC_NOTICE; ok = 2u << 28 | k; }
+      else if ((pl = owners::pairingLeftMs()) != 0) { ov = SC_PAIR; ok = 3u << 28 | (pl + 999) / 1000; }
+      if (ov) {
+        wakeAt = now; if (bl != 100) { bl = 100; backlight(bl); }
+        if (ok != shownOv) { shownOv = ok; int64_t a = esp_timer_get_time(); drawFull(ov); noteFrame(a); }
+        st.busyUs += (uint32_t)(esp_timer_get_time() - wa);
+        continue;
+      }
+      if (shownOv) { shownOv = 0; needFull = true; }           // fin del aviso: volver a la pantalla de estado
+    }
     if (busy) { st.busyUs += (uint32_t)(esp_timer_get_time() - wa); continue; }
 
     sn.ble = blelink::connected(); sn.sdFail = kvmmode::sd() && !sdmsc::ready();
     sn.sdReady = kvmmode::sd() && sdmsc::ready(); sn.sdSectors = sn.sdReady ? sdmsc::sectors() : 0;
     sn.usb = tud_suspended() ? 2 : tud_mounted() ? 1 : 0;
+    sn.pairAuto = owners::pairingAuto();
     uint32_t sig = (sn.ble ? 1 : 0) | (sn.sdFail ? 2 : 0) | (sn.usb << 3) | ((uint32_t)kvmmode::current() << 5);
     if (sig != lastSig) { if (lastSig != 0xFFFFFFFF) wakeAt = now; lastSig = sig; ledUpdate(sn.ble, sn.sdFail); }
     if (bl) {                                                        // pantalla apagada: cero redibujado
@@ -357,6 +423,10 @@ void begin() {
 }
 void course(char l) { if (l >= 'A' && l <= 'C') { courseTo = l; if (task) xTaskNotifyGive(task); } }
 void wake() { wakeAt = millis(); }
+void hold(uint32_t ms) {   // desde loop() cada ~20 ms: solo despierta a la UI cuando cambia el cuarto de segundo
+  uint32_t old = holdMs; holdMs = ms;
+  if (task && (ms / 250 != old / 250 || (!ms) != (!old))) xTaskNotifyGive(task);
+}
 uint32_t firstFrameMs() { return tFirst; }
 uint32_t splashMs() { return tSplash; }
 uint32_t frameUsMax() { return usMax; }

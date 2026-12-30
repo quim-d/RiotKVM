@@ -34,6 +34,7 @@ void cpu(char* b, size_t n);      // CPU por tarea desde la llamada anterior (co
 uint32_t initMs();                // lcd.init + sprite (ms)
 void begin();                  // crea la tarea; vuelve de inmediato (llamar tras USB.begin())
 void course(char toLetter);    // "CAMBIANDO RUMBO..." hacia el modo 'A'..'C' (llamar justo antes de pedir el cambio)
+void hold(uint32_t ms);        // BOOT mantenido `ms` (>= 2,5 s: aviso «suelta: emparejar / sigue: borrar»; 0 = suelto)
 void wake();                   // enciende el backlight y reinicia el temporizador de inactividad (seguro desde cualquier tarea)
 uint32_t firstFrameMs();       // millis() cuando se vio el primer fotograma del splash
 uint32_t splashMs();           // duracion real del splash (0 mientras dura)

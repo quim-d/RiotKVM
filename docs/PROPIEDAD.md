@@ -29,8 +29,12 @@ y autenticado, y que con varios dongles cerca no haya líos. Sin contraseñas: e
 
 ## Anuncio (advertising)
 
-Manufacturer data en el ADV (no en el scan response, que lleva el nombre), company id `0xFFFF` (pruebas):
-`[0xFF, 0xFF, 'R', 'K', ver=2, flags:u8, dongle_id:8]` (13 B + 2 de cabecera AD).
+Manufacturer data, company id `0xFFFF` (pruebas): `[0xFF, 0xFF, 'R', 'K', ver=2, flags:u8, dongle_id:8]` (13 B + 2 de
+cabecera AD). **Va en el scan response**, no en el ADV (cambio respecto al primer borrador): en el ADV legacy (31 B) ya
+estan los flags (3 B) y el UUID de 128 bit (18 B), y 21 + 15 = 36 no cabe. El scan response lleva el manufacturer data y
+el nombre, que cabe entero hasta 14 caracteres; uno de 15..20 se anuncia recortado a 14 como «nombre abreviado» (AD
+0x08), y el nombre GAP y el de INFO siguen enteros. El cliente (btleplug) junta ADV y scan response, asi que no le cambia
+nada; el filtro por UUID del ADV sigue igual.
 `flags`: bit0 = en emparejamiento, bit1 = en uso (un propietario autenticado conectado), bit2 = tiene propietarios.
 Un firmware anterior no lleva este bloque.
 
@@ -110,3 +114,38 @@ para caber con MTU 23 (ATT 20 B).
   **Conectar** / **Emparejar** / **Olvidar**, y la lista de propietarios del dongle conectado (OWNERS) con
   «Quitar» y «Liberar este dongle». Texto de ayuda: «Mantén BOOT 2,5 s para emparejar otro equipo».
 - Textos en ca/es/en, cortos (test `texts_stay_short`).
+
+## Concreciones de la implementacion (firmware 1.5.0)
+
+- **Trozos**: registro `[op][len][parte:u8][datos: 1..16 B]`. La parte 0 empieza el mensaje (y descarta uno a medias);
+  las siguientes van seguidas (1, 2...). El mensaje acaba cuando tiene su longitud (HELLO 24 B, PAIR 41 + `nlen`); una
+  parte fuera de orden o un mensaje que se pasa de largo -> ERR `MALFORMED`. Cualquier tamano de trozo 1..16 vale.
+- **AUTH** va sin trozo: `len = 16`, solo `mac_c` (el dongle acepta tambien `[0][16 B]`, `len = 17`). **CHALLENGE** si
+  lleva la parte: `[0][nonce_d:16]`. **AUTHED** es lo ultimo en claro.
+- AUTH incorrecto (o sin CHALLENGE previo) -> ERR `AUTH` + NEED_AUTH; el reto es de un solo uso: hace falta otro HELLO.
+  Un propietario borrado entre HELLO y AUTH -> ERR `NOT_OWNER`.
+- **NEED_AUTH** tambien al suscribirse a EVT sin autenticar. El dongle solo notifica a conexiones suscritas: el
+  cliente se suscribe a EVT **antes** de HELLO/PAIR.
+- **PAIR_OK** da otros 5 s para HELLO/AUTH en la misma conexion. PAIR con fallo interno de la criptografia -> ERR `BUSY`;
+  nombre fuera de 1..24 bytes o con caracteres de control -> ERR `RANGE`.
+- Dentro de la sesion, HELLO/AUTH/PAIR -> ERR `UNKNOWN_OP`. Las notificaciones cifradas no se parten: una que no cabe en
+  `MTU - 3` se descarta sin gastar contador (EVT STATS, 19 B, necesita MTU >= 30). Una notificacion que NimBLE no acepta
+  tampoco gasta contador.
+- **OWNER**: `slot:u8, client_id:8, nlen:u8, nombre` siempre en trozos, de 16 B o menos para que cada registro quepa en
+  una notificacion cifrada (9 B con MTU 23). Sin marca de fin: el cliente manda PING detras de OWNERS.
+- Si se borra el propietario de la sesion (FORGET 0xFF, `forget` por CDC o BOOT 10 s), el dongle corta esa conexion.
+- Conectar no toca el HID: el soltado de teclas al cambiar de cliente se hace al **autenticarse** el nuevo y al irse el
+  autenticado. Lo que el autenticado escribio antes de irse se ejecuta; lo de uno desplazado, no.
+- Hasta 3 conexiones: es el `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` de la libreria precompilada de pioarduino (no hace falta
+  tocar sdkconfig; `CONFIG_BT_CTRL_BLE_MAX_ACT = 6` deja sitio al anuncio).
+- **CDC**: `owners` acaba con una linea `owners=N` (tambien con 0) para marcar el fin. `pair` responde `err args`,
+  `err full`, `err range` (nombre) o `err crypto`. `status` anade `ble_conns=N` y `stats` los contadores `ble_auth`,
+  `ble_authfail`, `ble_unauth`, `ble_badblk`, `ble_toobig`.
+- **NVS**: espacio `owners`, una clave por slot (`o0`..`o3`) con `{client_id, K, nlen, nombre}`. Borrar todo vacia el
+  espacio.
+- **Pantalla**: BOOT 2,5 s -> «! BOOT MANTENIDO / suelta: emparejar / sigue: borrar Ns» con barra; ventana de 60 s ->
+  «EMPAREJANDO» con cuenta atras; 4 s de «Emparejado: <nombre>» o «PROPIETARIOS BORRADOS». Sin propietarios, la fila
+  `ble` muestra `[PAIR] nuevo`. Soltar BOOT entre 1 y 2,5 s no hace nada.
+- **Criptografia**: IDF 6 trae mbedtls 4 (TF-PSA-Crypto), donde `mbedtls_ccm`, `mbedtls_hkdf`, `mbedtls_md` y
+  `mbedtls_ecdh` ya no son API publica: todo va por PSA crypto (`psa_raw_key_agreement` X25519, `PSA_ALG_HKDF`,
+  `PSA_ALG_HMAC`, `PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_CCM, 8)`).
