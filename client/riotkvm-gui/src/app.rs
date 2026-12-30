@@ -157,6 +157,8 @@ pub struct App {
     /// el foco ni pulsan botones de la ventana: todo el teclado es del servidor).
     cap_events: Vec<egui::Event>,
     hook_ok: bool,
+    /// Última comprobación del permiso de Accesibilidad (macOS: el hook se instala al concederlo, sin reiniciar).
+    hook_poll: Instant,
     link: LinkState,
     /// (host USB, hid listo, LEDs, SD, modo A/B/C, boot protocol)
     status: Option<(bool, bool, u8, bool, Option<String>, bool)>,
@@ -242,6 +244,7 @@ impl App {
             captured: false,
             cap_events: Vec::new(),
             hook_ok,
+            hook_poll: Instant::now(),
             link: LinkState::Searching,
             status: None,
             rtt_us: None,
@@ -566,6 +569,23 @@ impl App {
         self.session.send(c);
     }
 
+    /// macOS sin permiso de Accesibilidad: cada 2 s mira si ya se ha concedido y entonces instala el hook.
+    fn retry_hook(&mut self, ctx: &egui::Context) {
+        if !cfg!(target_os = "macos") || self.hook_ok || !self.opts.hook || self.hook_poll.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        self.hook_poll = Instant::now();
+        if hook::permission_missing() {
+            return;
+        }
+        let c = ctx.clone();
+        self.hook_ok = hook::install(self.session.tx.clone(), move || c.request_repaint());
+        dlog!("permiso de Accesibilidad concedido: hook={}", self.hook_ok);
+        if self.hook_ok && self.captured {
+            hook::set_captured(true);
+        }
+    }
+
     fn set_capture(&mut self, ctx: &egui::Context, on: bool) {
         self.set_capture_why(ctx, on, "ui")
     }
@@ -716,6 +736,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain_events();
+        self.retry_hook(&ctx);
         self.poll_video_source();
         self.upload_video(&ctx);
         self.tools.tick(&ctx, self.drawer == Some(Drawer::Terminal));

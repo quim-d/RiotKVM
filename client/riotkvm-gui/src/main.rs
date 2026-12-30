@@ -33,7 +33,7 @@ use riotkvm_video::{Mode, Source};
 use std::time::Duration;
 
 #[derive(Parser)]
-#[command(version, about = "KVM de bolsillo: vídeo + teclado/ratón", after_help = "Captura: clic en el vídeo. Liberar: Ctrl+Shift+F12.\nCtrl+Alt+Supr y Win+L no se pueden interceptar en Windows: usa el menú Enviar.")]
+#[command(version, about = "KVM de bolsillo: vídeo + teclado/ratón", after_help = "Captura: clic en el vídeo. Liberar: Ctrl+Shift+F12.\nCtrl+Alt+Supr y Win+L no se pueden interceptar en Windows: usa el menú Enviar.\nmacOS: para captarlo todo (Cmd+Tab...) hace falta el permiso de Accesibilidad.")]
 struct Args {
     /// 'auto' (BLE, se reconecta solo; si no hay adaptador BLE, serie), 'ble', COM7 o /dev/ttyACM0 (serie), 'mock' o 'ble-mock' (dongle BLE simulado)
     #[arg(short, long, env = "RIOTKVM_PORT", default_value = "auto")]
@@ -65,7 +65,7 @@ struct Args {
     /// Modo de ratón inicial: abs | rel
     #[arg(long, default_value = "abs")]
     mouse: String,
-    /// No instalar el hook de teclado de Windows (se usan los eventos de la ventana)
+    /// No instalar el hook de teclado (Windows y macOS; se usan los eventos de la ventana)
     #[arg(long)]
     no_hook: bool,
     /// (pruebas) guarda una captura de la ventana tras N segundos en FICHERO.png

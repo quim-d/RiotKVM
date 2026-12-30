@@ -117,7 +117,7 @@ impl App {
                     Drawer::Video => self.video_body(ui),
                     Drawer::Paste => self.paste_body(ui, action),
                     Drawer::Settings => {
-                        let info = crate::settings::Info { layout: &self.layout, mouse_abs: self.mode == MouseMode::Absolute, mouse_pref: self.mouse_pref, paste_chord: self.opts.paste_chord.label(), transport: &self.opts.transport_desc };
+                        let info = crate::settings::Info { layout: &self.layout, mouse_abs: self.mode == MouseMode::Absolute, mouse_pref: self.mouse_pref, paste_chord: self.opts.paste_chord.label(), transport: &self.opts.transport_desc, ax_missing: cfg!(target_os = "macos") && self.opts.hook && !self.hook_ok };
                         if let Some(ch) = self.settings.body(ui, ctx, &info, &mut self.termp, &mut self.share, &mut self.upd, self.fw) {
                             self.apply_settings_change(ctx, ch);
                         }

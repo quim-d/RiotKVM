@@ -1,9 +1,10 @@
-//! Captura de teclado a bajo nivel (Windows: `WH_KEYBOARD_LL`).
+//! Captura de teclado a bajo nivel (Windows: `WH_KEYBOARD_LL`; macOS: `CGEventTap`, en `hook/mac.rs`).
 //!
 //! Con la captura activa y la ventana en primer plano, TODAS las teclas (Win, Alt+Tab, Alt+Esc,
 //! Ctrl+Esc, F-teclas...) se envían al servidor como teclas FÍSICAS y no llegan al sistema local.
 //! No se pueden interceptar las secuencias que trata el propio Windows antes que los hooks:
 //! Ctrl+Alt+Supr (SAS) y Win+L; para ellas está el menú "Enviar" (órdenes `ctrl+alt+del`...).
+//! En macOS hace falta el permiso de Accesibilidad; sin él, `install` devuelve `false` (vía de eventos de ventana).
 //!
 //! La función del hook solo traduce y hace un `mpsc::send`; nada pesado en ese hilo.
 
@@ -27,28 +28,42 @@ pub fn clear_down() {
 #[cfg(windows)]
 pub use win::*;
 
-#[cfg(not(windows))]
-pub fn install(_tx: std::sync::mpsc::Sender<riotkvm_core::session::Cmd>, _repaint: impl Fn() + Send + Sync + 'static) -> bool {
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+pub use mac::*;
+
+/// Sin hook en esta plataforma (Linux...): todo va por los eventos de ventana.
+#[cfg(not(any(windows, target_os = "macos")))]
+mod none {
+    use super::PasteChord;
+    pub fn install(_tx: std::sync::mpsc::Sender<riotkvm_core::session::Cmd>, _repaint: impl Fn() + Send + Sync + 'static) -> bool {
+        false
+    }
+    pub fn set_captured(_on: bool) {}
+    pub fn take_chord_release() -> bool {
+        false
+    }
+    pub fn take_paste() -> bool {
+        false
+    }
+    pub fn take_cancel() -> bool {
+        false
+    }
+    pub fn set_blocked(_on: bool) {}
+    pub fn set_paste_chord(_c: PasteChord) {}
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+pub use none::*;
+
+/// Falta un permiso del sistema para el hook (macOS: Accesibilidad). En el resto, nunca.
+#[cfg(not(target_os = "macos"))]
+pub fn permission_missing() -> bool {
     false
 }
-#[cfg(not(windows))]
-pub fn set_captured(_on: bool) {}
-#[cfg(not(windows))]
-pub fn take_chord_release() -> bool {
-    false
-}
-#[cfg(not(windows))]
-pub fn take_paste() -> bool {
-    false
-}
-#[cfg(not(windows))]
-pub fn take_cancel() -> bool {
-    false
-}
-#[cfg(not(windows))]
-pub fn set_blocked(_on: bool) {}
-#[cfg(not(windows))]
-pub fn set_paste_chord(_c: PasteChord) {}
+/// Pide el permiso que falta (macOS: aviso del sistema + Configuración › Privacidad › Accesibilidad).
+#[cfg(not(target_os = "macos"))]
+pub fn ask_permission() {}
 
 /// Atajo local (no llega al servidor) para teclear el portapapeles en el servidor.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,7 +92,7 @@ impl PasteChord {
             PasteChord::CtrlShiftInsert => "Ctrl+Shift+Insert",
         }
     }
-    #[cfg_attr(not(windows), allow(dead_code))] // solo lo usa el hook de Windows
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // solo lo usan los hooks
     fn code(self) -> u8 {
         self as u8
     }
@@ -91,7 +106,17 @@ impl PasteChord {
             PasteChord::CtrlShiftInsert => Some((0x2D, 3)),
         }
     }
-    #[cfg(windows)]
+    /// (keycode de macOS, máscara: 1 ctrl, 2 shift, 4 alt). Insert de un teclado de PC llega como Help (0x72).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn mac_key_mods(self) -> Option<(u16, u8)> {
+        match self {
+            PasteChord::Off => None,
+            PasteChord::CtrlShiftV => Some((0x09, 3)),
+            PasteChord::CtrlAltV => Some((0x09, 5)),
+            PasteChord::CtrlShiftInsert => Some((0x72, 3)),
+        }
+    }
+    #[cfg(any(windows, target_os = "macos"))]
     fn from_code(c: u8) -> PasteChord {
         match c {
             1 => PasteChord::CtrlShiftV,

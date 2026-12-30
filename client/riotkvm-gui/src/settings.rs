@@ -151,6 +151,8 @@ pub struct Info<'a> {
     pub mouse_pref: crate::app::MousePref,
     pub paste_chord: &'a str,
     pub transport: &'a str,
+    /// macOS: el hook no está por falta del permiso de Accesibilidad (aviso con botón en Teclado).
+    pub ax_missing: bool,
 }
 
 /// Cambio pedido desde la ventana; lo aplica `App`.
@@ -557,6 +559,14 @@ fn look_tab(ui: &mut egui::Ui, ctx: &egui::Context) -> Option<Change> {
 }
 
 fn keyboard_tab(ui: &mut egui::Ui, info: &Info) -> Option<Change> {
+    if info.ax_missing {
+        ui.colored_label(theme::warn(), t("s.ax_missing"));
+        if ui.button(t("s.ax_open")).clicked() {
+            dlog!("permiso de Accesibilidad: aviso del sistema + Configuración");
+            hook::ask_permission();
+        }
+        ui.add_space(10.0);
+    }
     ui.label(egui::RichText::new(t("s.kbd_title")).strong().color(theme::tk().ink));
     ui.add_space(6.0);
     let mut pick = None;
