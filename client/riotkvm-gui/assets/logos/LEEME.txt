@@ -1,2 +1,4 @@
-Logos monocromos de Simple Icons (https://simpleicons.org, rutas CC0 1.0).
-Claude es marca de Anthropic; OpenAI y Codex, de OpenAI; Ollama, de Ollama. Se usan solo para identificar con qué agente se abre el terminal.
+Logos monocromos de Simple Icons (https://simpleicons.org, rutas CC0 1.0): claude, openai, ollama, windows, apple,
+linux (Tux) y wayland. x11.svg es un dibujo propio que recuerda a la «X» del X Window System (no está en Simple Icons).
+Claude es marca de Anthropic; OpenAI y Codex, de OpenAI; Ollama, de Ollama; Windows, de Microsoft; Apple, de Apple;
+Linux, de Linus Torvalds. Se usan solo para identificar el agente del terminal y el sistema del servidor.

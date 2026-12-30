@@ -140,26 +140,28 @@ pub fn abs_buttons_env_override() -> Option<bool> {
 }
 
 /// Sistema del equipo controlado: preajuste de compatibilidad para los clics y la rueda del ratón ABSOLUTO.
-/// Comprobado con hardware: Fedora no reacciona a los botones del informe absoluto (necesita el relativo); el macOS
-/// destino solo hace caso a los botones del informe absoluto; Windows funciona por el relativo (el defecto).
+/// Comprobado con hardware: Fedora (sesión Wayland) no reacciona a los botones del informe absoluto (necesita el
+/// relativo); el macOS destino solo hace caso a los botones del informe absoluto; Windows funciona por el relativo (el
+/// defecto). Linux se separa por sesión gráfica, no por distribución (Debian y Arch no cambian nada): X11 va por el
+/// relativo como Wayland hasta que se compruebe con hardware si acepta los del absoluto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetOs {
     Windows,
     Macos,
-    Linux,
-    Fedora,
+    LinuxX11,
+    LinuxWayland,
 }
 
 impl TargetOs {
-    pub const ALL: [TargetOs; 4] = [TargetOs::Windows, TargetOs::Macos, TargetOs::Linux, TargetOs::Fedora];
+    pub const ALL: [TargetOs; 4] = [TargetOs::Windows, TargetOs::Macos, TargetOs::LinuxX11, TargetOs::LinuxWayland];
 
     /// Nombre estable (persistencia).
     pub fn name(self) -> &'static str {
         match self {
             TargetOs::Windows => "windows",
             TargetOs::Macos => "macos",
-            TargetOs::Linux => "linux",
-            TargetOs::Fedora => "fedora",
+            TargetOs::LinuxX11 => "x11",
+            TargetOs::LinuxWayland => "wayland",
         }
     }
 
@@ -167,8 +169,8 @@ impl TargetOs {
         match self {
             TargetOs::Windows => "Windows",
             TargetOs::Macos => "macOS",
-            TargetOs::Linux => "Linux",
-            TargetOs::Fedora => "Fedora",
+            TargetOs::LinuxX11 => "Linux X11",
+            TargetOs::LinuxWayland => "Linux Wayland",
         }
     }
 
@@ -176,8 +178,9 @@ impl TargetOs {
         match s.trim().to_ascii_lowercase().as_str() {
             "windows" | "win" => Some(TargetOs::Windows),
             "macos" | "mac" | "osx" => Some(TargetOs::Macos),
-            "linux" => Some(TargetOs::Linux),
-            "fedora" => Some(TargetOs::Fedora),
+            "x11" | "linux-x11" | "xorg" => Some(TargetOs::LinuxX11),
+            // los nombres viejos: «fedora» se comprobó en Wayland, y «linux» hacía exactamente lo mismo
+            "wayland" | "linux-wayland" | "linux" | "fedora" => Some(TargetOs::LinuxWayland),
             _ => None,
         }
     }
@@ -1279,12 +1282,14 @@ mod tests {
 
     // ---------- compatibilidad con el SO destino: camino de los clics en caliente ----------
 
-    /// Mapeo SO -> camino, comprobado con hardware: macOS por el informe absoluto; Fedora/Linux/Windows por el relativo.
+    /// Mapeo SO -> camino, comprobado con hardware: macOS por el informe absoluto; Linux (X11 y Wayland) y Windows por el relativo.
     #[test]
     fn target_os_maps_to_click_path() {
         assert!(!TargetOs::Macos.abs_buttons_via_rel());
-        assert!(TargetOs::Fedora.abs_buttons_via_rel());
-        assert!(TargetOs::Linux.abs_buttons_via_rel());
+        assert!(TargetOs::LinuxWayland.abs_buttons_via_rel());
+        assert!(TargetOs::LinuxX11.abs_buttons_via_rel());
+        assert_eq!(TargetOs::parse("fedora"), Some(TargetOs::LinuxWayland), "target.txt viejo");
+        assert_eq!(TargetOs::parse("linux"), Some(TargetOs::LinuxWayland), "target.txt viejo");
         assert!(TargetOs::Windows.abs_buttons_via_rel());
         assert_eq!(TargetOs::Macos.opts(), SessionOpts { abs_buttons_via_rel: false });
         for os in TargetOs::ALL {

@@ -163,14 +163,14 @@ riotkvm-gui --mouse rel                     # ratón relativo inicial (BIOS)
 - **Ajustes** (cajón lateral con pestañas, `settings.rs`; captura: `docs/ui/gui_ajustes.png`):
   - **Servidor › Ratón**: Automático (absoluto; relativo en la BIOS), Siempre absoluto o Siempre relativo (lo mismo que el selector de la barra superior).
   - **Apariencia**: tema Hacker, Claro u Oscuro.
-  - **Equipo controlado**: sistema del servidor (Windows, macOS, Linux genérico, Fedora, o Manual: "clics: informe absoluto / ratón relativo"). Cambia cómo se envían los clics y la rueda del ratón ABSOLUTO (por el informe absoluto `mba`/rueda en `ma`, o por el ratón relativo `mbr`/rueda en `mm`; el movimiento siempre va por `ma`). Se aplica al momento sin reconectar (`Cmd::SetOpts` en la cola de la sesión: lo anterior sale por el camino viejo y lo posterior por el nuevo; si hay botones mantenidos se sueltan por los dos informes). Se guarda en `target.txt` (directorio de estado: `%APPDATA%\riotkvm`, `RIOTKVM_STATE_DIR` o `~/.local/state/riotkvm`); al arrancar manda `RIOTKVM_ABS_BUTTONS=abs|rel` si está definida, si no lo guardado, si no Windows.
+  - **Equipo controlado**: sistema del servidor (Windows, macOS, Linux X11, Linux Wayland, o Manual: "clics: informe absoluto / ratón relativo"). Cambia cómo se envían los clics y la rueda del ratón ABSOLUTO (por el informe absoluto `mba`/rueda en `ma`, o por el ratón relativo `mbr`/rueda en `mm`; el movimiento siempre va por `ma`). Se aplica al momento sin reconectar (`Cmd::SetOpts` en la cola de la sesión: lo anterior sale por el camino viejo y lo posterior por el nuevo; si hay botones mantenidos se sueltan por los dos informes). Se guarda en `target.txt` (directorio de estado: `%APPDATA%\riotkvm`, `RIOTKVM_STATE_DIR` o `~/.local/state/riotkvm`); al arrancar manda `RIOTKVM_ABS_BUTTONS=abs|rel` si está definida, si no lo guardado, si no Windows.
   - **Teclado**: distribución del servidor (lo mismo que el atajo "Teclado: xx" de la barra).
   - **Información**: modo de ratón, atajos de soltar y pegar, versión y transporte.
 
   | Equipo controlado | Clics y rueda (ratón abs) | Comprobado (2026-11-23, log de la GUI) |
   |---|---|---|
-  | Fedora | ratón relativo | sí: con el informe absoluto NO hace clic; por el relativo sí |
-  | Linux (genérico) | ratón relativo | no (se asume como Fedora) |
+  | Linux Wayland (`wayland`; se probó en Fedora) | ratón relativo | sí: con el informe absoluto NO hace clic; por el relativo sí |
+  | Linux X11 (`x11`) | ratón relativo | no: pendiente de probar si X11 acepta los clics del absoluto |
   | Windows | ratón relativo (defecto de siempre) | sí: funciona por el relativo |
   | macOS | informe absoluto | sí: por el relativo NO hace clic; por el absoluto sí |
 

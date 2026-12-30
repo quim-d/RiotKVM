@@ -217,67 +217,6 @@ pub fn tip(resp: Response, title: &str, body: &str, keys: &[&str], note: &str) -
     })
 }
 
-/// Control segmentado (p. ej. ratón Auto · Abs · Rel). Devuelve el índice pulsado y la respuesta de cada opción.
-pub fn segmented(ui: &mut Ui, lead: Option<(Icon, &str)>, items: &[(Option<Icon>, String, Option<String>)], selected: usize) -> (Option<usize>, Vec<Response>) {
-    let k = tk();
-    let track = if k.hacker { Color32::TRANSPARENT } else if theme::current() == theme::Theme::Claro { k.hov } else { k.field };
-    let on_bg = if k.hacker { theme::VERDE_OSC } else if theme::current() == theme::Theme::Claro { k.surface } else { k.line_strong };
-    let mut picked = None;
-    let mut resps = Vec::new();
-    egui::Frame::new()
-        .fill(track)
-        .stroke(Stroke::new(1.0, if k.hacker { theme::VERDE_OSC } else { Color32::TRANSPARENT }))
-        .corner_radius(CornerRadius::same(k.r))
-        .inner_margin(egui::Margin::same(3))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.horizontal(|ui| {
-                if let Some((i, l)) = lead {
-                    ui.add_space(4.0);
-                    icons::show(ui, i, 16.0, k.dim);
-                    ui.label(RichText::new(l).color(k.dim).size(12.0));
-                    ui.add_space(4.0);
-                }
-                for (n, (icon, label, sub)) in items.iter().enumerate() {
-                    let on = n == selected;
-                    let label_t = theme::case(label);
-                    let g = ui.painter().layout_no_wrap(label_t, theme::bold(12.0), Color32::PLACEHOLDER);
-                    let sg = sub.as_ref().map(|s| ui.painter().layout_no_wrap(s.clone(), theme::regular(11.0), Color32::PLACEHOLDER));
-                    let iw = if icon.is_some() { 19.0 } else { 0.0 };
-                    let w = 20.0 + iw + g.size().x + sg.as_ref().map(|s| s.size().x + 4.0).unwrap_or(0.0);
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::click());
-                    let cr = CornerRadius::same(k.rs);
-                    if on {
-                        if k.shadow && theme::current() == theme::Theme::Claro {
-                            ui.painter().rect_filled(rect.translate(Vec2::new(0.0, 1.0)), cr, Color32::from_black_alpha(22));
-                        }
-                        ui.painter().rect_filled(rect, cr, on_bg);
-                    } else if resp.hovered() {
-                        ui.painter().rect_filled(rect, cr, if k.hacker { k.hov } else { theme::tint(k.ink) });
-                    }
-                    let fg = if on { k.ink } else { k.dim };
-                    let mut x = rect.min.x + 10.0;
-                    if let Some(i) = icon {
-                        icons::paint(ui, *i, Rect::from_center_size(Pos2::new(x + 7.5, rect.center().y), Vec2::splat(15.0)), fg);
-                        x += iw;
-                    }
-                    let gy = rect.center().y - g.size().y / 2.0;
-                    let gx = g.size().x;
-                    ui.painter().galley(Pos2::new(x, gy), g, fg);
-                    if let Some(s) = sg {
-                        let sy = rect.center().y - s.size().y / 2.0;
-                        ui.painter().galley(Pos2::new(x + gx + 4.0, sy), s, k.accent);
-                    }
-                    if resp.clicked() {
-                        picked = Some(n);
-                    }
-                    resps.push(resp.on_hover_cursor(egui::CursorIcon::PointingHand));
-                }
-            });
-        });
-    (picked, resps)
-}
-
 /// Chip de estado: píldora suave con punto (claro/oscuro) o recuadro del color (hacker).
 pub fn chip(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let k = tk();
@@ -431,4 +370,80 @@ pub fn nav(ui: &mut Ui, items: &[(Icon, &str)], selected: usize, width: f32) -> 
         }
     });
     out
+}
+
+/// Marca de una opción del control compacto.
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+pub enum Mark {
+    None,
+    Icon(Icon),
+    Os(riotkvm_core::session::TargetOs),
+}
+
+/// Opción del control compacto: marca, texto (puede ir vacío: solo la marca) y un apunte en acento (p. ej. «abs»).
+pub struct Seg {
+    pub mark: Mark,
+    pub label: String,
+    pub sub: Option<String>,
+}
+
+/// Control segmentado compacto y secundario (barra superior): 24 px de alto, sin fondo, solo un borde fino; la opción
+/// elegida lleva un tinte suave del acento y su marca en acento. Cada opción mide al menos 30 px de ancho para
+/// pulsarla rápido. Devuelve la pulsada y las respuestas (para sus explicaciones).
+pub fn seg_compact(ui: &mut Ui, items: &[Seg], selected: Option<usize>) -> (Option<usize>, Vec<Response>) {
+    let k = tk();
+    let h = 24.0;
+    let mut picked = None;
+    let mut resps = Vec::new();
+    let cr = CornerRadius::same(if k.hacker { 0 } else { k.rs });
+    let inner = egui::Frame::new()
+        .stroke(Stroke::new(1.0, if k.hacker { theme::VERDE_OSC } else { k.line }))
+        .corner_radius(cr)
+        .inner_margin(egui::Margin::same(1))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.horizontal(|ui| {
+                for (n, it) in items.iter().enumerate() {
+                    let on = Some(n) == selected;
+                    let g = (!it.label.is_empty()).then(|| ui.painter().layout_no_wrap(theme::case(&it.label), if on { theme::bold(11.5) } else { theme::regular(11.5) }, Color32::PLACEHOLDER));
+                    let sg = it.sub.as_ref().map(|s| ui.painter().layout_no_wrap(s.clone(), theme::regular(10.5), Color32::PLACEHOLDER));
+                    let mw = if matches!(it.mark, Mark::None) { 0.0 } else { 15.0 };
+                    let gap = if mw > 0.0 && g.is_some() { 5.0 } else { 0.0 };
+                    let content = mw + gap + g.as_ref().map(|g| g.size().x).unwrap_or(0.0) + sg.as_ref().map(|s| s.size().x + 3.0).unwrap_or(0.0);
+                    let w = (content + 16.0).max(30.0);
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h - 2.0), Sense::click());
+                    let hov = resp.hovered();
+                    let bg = if on { if k.hacker { theme::VERDE_OSC } else { theme::tint(k.accent) } } else if hov && !k.hacker { k.hov } else { Color32::TRANSPARENT };
+                    let icr = CornerRadius::same(if k.hacker { 0 } else { k.rs.saturating_sub(1) });
+                    ui.painter().rect_filled(rect, icr, bg);
+                    let fg = if on { k.accent } else if hov { k.ink } else { k.dim };
+                    let mut x = rect.center().x - content / 2.0;
+                    let mrect = Rect::from_min_size(Pos2::new(x, rect.center().y - 7.5), Vec2::splat(15.0));
+                    match it.mark {
+                        Mark::None => {}
+                        Mark::Icon(i) => icons::paint(ui, i, mrect, fg),
+                        Mark::Os(os) => icons::paint_os(ui, os, mrect, fg, if bg == Color32::TRANSPARENT { k.surface } else { theme::over(k.surface, bg) }),
+                    }
+                    x += mw + gap;
+                    if let Some(g) = g {
+                        let gw = g.size().x;
+                        ui.painter().galley(Pos2::new(x, rect.center().y - g.size().y / 2.0), g, fg);
+                        x += gw;
+                    }
+                    if let Some(s) = sg {
+                        ui.painter().galley(Pos2::new(x + 3.0, rect.center().y - s.size().y / 2.0), s, if on { k.accent } else { k.dim });
+                    }
+                    if resp.has_focus() {
+                        ui.painter().rect_stroke(rect.expand(1.0), icr, Stroke::new(2.0, k.accent), StrokeKind::Outside);
+                    }
+                    if resp.clicked() {
+                        picked = Some(n);
+                    }
+                    resps.push(resp.on_hover_cursor(egui::CursorIcon::PointingHand));
+                }
+            });
+        });
+    let _ = inner;
+    (picked, resps)
 }

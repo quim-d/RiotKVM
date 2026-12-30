@@ -459,3 +459,11 @@ pub fn warn() -> Color32 {
         tk().ink
     }
 }
+
+/// `top` (con su alfa) compuesto sobre `base` opaco: el color que se ve de verdad.
+pub fn over(base: Color32, top: Color32) -> Color32 {
+    let t = top.to_srgba_unmultiplied();
+    let a = t[3] as f32 / 255.0;
+    let mix = |b: u8, c: u8| (b as f32 * (1.0 - a) + c as f32 * a).round() as u8;
+    Color32::from_rgb(mix(base.r(), t[0]), mix(base.g(), t[1]), mix(base.b(), t[2]))
+}

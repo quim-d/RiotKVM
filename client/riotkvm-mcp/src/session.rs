@@ -462,7 +462,7 @@ impl Session {
                 Ok(json!(canon))
             }
             "setTargetOs" => {
-                let name = s(a, "os").ok_or("setTargetOs(\"windows\" | \"macos\" | \"linux\" | \"fedora\" | \"abs\" | \"rel\")")?;
+                let name = s(a, "os").ok_or("setTargetOs(\"windows\" | \"macos\" | \"x11\" | \"wayland\" | \"abs\" | \"rel\")")?;
                 match name.trim().to_ascii_lowercase().as_str() {
                     "abs" => self.set_target(None, false)?,
                     "rel" => self.set_target(None, true)?,

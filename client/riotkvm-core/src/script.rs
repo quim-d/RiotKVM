@@ -14,7 +14,7 @@
 //! scroll -3                # rueda (positivo = arriba)
 //! sleep 0.5                # segundos
 //! delay 0.1                # pausa entre caracteres de los `type` siguientes
-//! target linux             # windows | macos | linux | fedora: por dónde salen los clics
+//! target linux             # windows | macos | x11 | wayland: por dónde salen los clics
 //! release                  # suelta todas las teclas y botones
 //! status
 //! raw kd 0x04              # orden cruda del protocolo del dongle
@@ -140,8 +140,8 @@ pub fn execute(ctx: &mut Context, tok: &[String]) -> Result<()> {
             Ok(())
         }
         "target" => {
-            need(tok, 1, 1, "target windows|macos|linux|fedora")?;
-            let os = crate::session::TargetOs::parse(&tok[1]).ok_or_else(|| Error::Usage("target: windows, macos, linux o fedora".into()))?;
+            need(tok, 1, 1, "target windows|macos|x11|wayland")?;
+            let os = crate::session::TargetOs::parse(&tok[1]).ok_or_else(|| Error::Usage("target: windows, macos, x11 o wayland".into()))?;
             ctx.clicks_via_rel = os.abs_buttons_via_rel();
             Ok(())
         }

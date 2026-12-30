@@ -9,7 +9,7 @@ use crate::icons::{self, Icon};
 use crate::{dlog, hook, kit, theme, tf};
 use riotkvm_core::input::abs_from_pixels;
 use std::sync::atomic::Ordering::Relaxed;
-use riotkvm_core::session::{Cmd, Event, PasteJob, Session};
+use riotkvm_core::session::{Cmd, Event, PasteJob, Session, TargetOs};
 use riotkvm_core::transport::LinkState;
 use riotkvm_video::{Frame, Latest, Mode, Source};
 use eframe::egui::{self, Color32, Key, PointerButton, Pos2, Rect, Sense, TextureHandle, TextureOptions, Vec2};
@@ -203,6 +203,8 @@ pub struct App {
     black_since: Option<Instant>,
     /// Alto de la pestaña del vídeo en el último fotograma (para ceñir pestaña y marco a la imagen).
     tab_h: f32,
+    /// Ancho de las zonas central y derecha de la barra superior en el último fotograma (para centrar la central).
+    bar_w: (f32, f32),
     mode: MouseMode,
     captured: bool,
     hook_ok: bool,
@@ -331,6 +333,7 @@ impl App {
             area_seen: (None, Instant::now()),
             black_since: None,
             tab_h: 30.0,
+            bar_w: (330.0, 520.0),
             mode,
             captured: false,
             hook_ok,
@@ -1139,6 +1142,16 @@ const BLACK_WARN: Duration = Duration::from_secs(3);
 const ESC_KEYS: &[&str] = &["Ctrl", "Shift", "F12"];
 const STOP_KEYS: &[&str] = &["Ctrl", "Shift", "F11"];
 
+/// Explicación de cada sistema del servidor (por dónde salen los clics).
+fn os_desc(o: TargetOs) -> &'static str {
+    match o {
+        TargetOs::Windows => "os.win_d",
+        TargetOs::Macos => "os.mac_d",
+        TargetOs::LinuxX11 => "os.x11_d",
+        TargetOs::LinuxWayland => "os.wl_d",
+    }
+}
+
 fn vsep(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 26.0), Sense::hover());
     ui.painter().rect_filled(r, 0.0, theme::tk().line);
@@ -1294,85 +1307,84 @@ impl App {
                             self.drawer = Some(Drawer::Tools);
                         }
                     }
-                    vsep(ui);
-
-                    // Capturar / Soltar / Tomar control
-                    let agent = matches!(turn, Some(crate::share::Turn::Agent { .. }));
-                    let r = if agent {
-                        let r = kit::Btn::new(t("b.take")).kind(kit::Kind::Fill(k.agent, k.on_agent)).icon(Icon::Hand).min_width(118.0).show(ui);
-                        kit::tip(r, t("tip.take_t"), t("tip.take_d"), STOP_KEYS, t("tip.stop_note"))
-                    } else if self.captured {
-                        let r = kit::Btn::new(t("b.release")).kind(kit::Kind::Fill(k.cap, k.on_cap)).icon(Icon::Release).keys(ESC_KEYS).min_width(118.0).show(ui);
-                        kit::tip(r, t("tip.release_t"), t("tip.release_d"), ESC_KEYS, t("tip.shortcut"))
-                    } else if !self.linked() {
-                        let r = kit::Btn::new(t("b.nolink")).icon(Icon::Broken).enabled(false).min_width(118.0).show(ui);
-                        kit::tip(r, t("tip.nolink_t"), t("tip.nolink_d"), &[], "")
-                    } else {
-                        let r = kit::Btn::primary(t("b.capture")).icon(Icon::Capture).min_width(118.0).show(ui);
-                        kit::tip(r, t("tip.capture_t"), t("tip.capture_d"), ESC_KEYS, t("tip.esc_note"))
-                    };
-                    if r.clicked() {
-                        if agent {
-                            act = Some(self.share.take());
-                            self.set_capture(ctx, true);
-                        } else {
-                            let on = !self.captured;
-                            self.set_capture(ctx, on);
-                        }
-                    }
-
-                    // ratón: siempre a la vista (RiotKVM aún no es robusto)
-                    let eff = if self.mode == MouseMode::Absolute { "abs" } else { "rel" };
-                    let items = [
-                        (None, t("m.auto").to_string(), if self.mouse_pref == MousePref::Auto { Some(eff.to_string()) } else { None }),
-                        (Some(Icon::Abs), "Abs".to_string(), None),
-                        (Some(Icon::Rel), "Rel".to_string(), None),
-                    ];
-                    let sel = match self.mouse_pref {
-                        MousePref::Auto => 0,
-                        MousePref::Abs => 1,
-                        MousePref::Rel => 2,
-                    };
-                    let (picked, resps) = kit::segmented(ui, Some((Icon::Mouse, t("top.mouse"))), &items, sel);
-                    for (i, r) in resps.into_iter().enumerate() {
-                        let (ti, d) = [("m.auto_t", "m.auto_d"), ("m.abs_t", "m.abs_d"), ("m.rel_t", "m.rel_d")][i];
-                        kit::tip(r, t(ti), t(d), &[], "");
-                    }
-                    if let Some(i) = picked {
-                        self.set_mouse_pref(ctx, [MousePref::Auto, MousePref::Abs, MousePref::Rel][i]);
-                    }
-                    vsep(ui);
-
-                    // acciones: con poco ancho se quedan en icono (el nombre sigue en la explicación)
-                    ui.spacing_mut().item_spacing.x = 4.0;
+                    // tres zonas: marca a la izquierda, el control (ratón · Capturar · sistema) centrado en la ventana y todas
+                    // las acciones a la derecha. Los anchos de las zonas son los del fotograma anterior.
+                    let full = ui.max_rect();
+                    let left_end = ui.cursor().min.x;
+                    let (cw, rw) = (self.bar_w.0, self.bar_w.1);
                     let agent_on = self.share.enabled();
-                    let full_w = if k.hacker { 640.0 } else { 720.0 } + if agent_on { 110.0 } else { 0.0 };
-                    let compact = ui.available_width() < full_w;
+                    // con poco ancho, las acciones se quedan en icono (el nombre sigue en la explicación)
+                    let need = (full.max.x - left_end) - cw - 48.0;
+                    let compact = need < if k.hacker { 600.0 } else { 640.0 } + if agent_on { 100.0 } else { 0.0 };
                     let icon = |i: Icon| if k.hacker && !compact { None } else { Some(i) };
                     let lbl = |s: String| if compact { String::new() } else { s };
-                    let r = kit::Btn::ghost(lbl(if k.hacker { "> teclas".to_string() } else { t("nav.keys").to_string() }), self.palette).icon_opt(icon(Icon::Keys)).show(ui);
-                    if kit::tip(r, t("nav.keys_t"), t("tip.keys"), &[], "").clicked() {
-                        self.palette = !self.palette;
-                        self.pal_q.clear();
-                        if self.palette {
-                            self.set_capture(ctx, false);
+                    let cx = (full.center().x - cw / 2.0).max(left_end + 20.0).min((full.max.x - rw - 20.0 - cw).max(left_end + 20.0));
+                    let center = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(cx, full.min.y), Pos2::new(full.max.x, full.max.y))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        // ratón y sistema del servidor: siempre a la vista (RiotKVM aún no es robusto), pero compactos y
+                        // secundarios: Capturar es lo único que destaca en la barra
+                        let eff = if self.mode == MouseMode::Absolute { "abs" } else { "rel" };
+                        let items = [
+                            kit::Seg { mark: kit::Mark::Icon(Icon::Mouse), label: t("m.auto").to_string(), sub: (self.mouse_pref == MousePref::Auto).then(|| eff.to_string()) },
+                            kit::Seg { mark: kit::Mark::Icon(Icon::Abs), label: String::new(), sub: None },
+                            kit::Seg { mark: kit::Mark::Icon(Icon::Rel), label: String::new(), sub: None },
+                        ];
+                        let sel = match self.mouse_pref {
+                            MousePref::Auto => 0,
+                            MousePref::Abs => 1,
+                            MousePref::Rel => 2,
+                        };
+                        let (picked, resps) = kit::seg_compact(ui, &items, Some(sel));
+                        for (i, r) in resps.into_iter().enumerate() {
+                            let (ti, d) = [("m.auto_t", "m.auto_d"), ("m.abs_t", "m.abs_d"), ("m.rel_t", "m.rel_d")][i];
+                            kit::tip(r, t(ti), t(d), &[], "");
                         }
-                    }
-                    let chord = self.opts.paste_chord.label();
-                    let chord_keys: Vec<&str> = chord.split('+').collect();
-                    let r = kit::Btn::ghost(lbl(t("paste.menu").into()), self.drawer == Some(Drawer::Paste)).icon_opt(icon(Icon::Paste)).show(ui);
-                    if kit::tip(r, t("pw.title"), t("tip.paste"), if self.opts.paste_chord == hook::PasteChord::Off { &[] } else { &chord_keys }, t("tip.paste_note")).clicked() {
-                        self.toggle_drawer(Drawer::Paste);
-                    }
-                    // enviar (Teclas, Pegar) | ver (Vídeo)
-                    ui.add_space(4.0);
-                    vsep(ui);
-                    ui.add_space(4.0);
-                    let r = kit::Btn::ghost(lbl(t("vid.menu").into()), self.drawer == Some(Drawer::Video)).icon_opt(icon(Icon::Video)).show(ui);
-                    if kit::tip(r, t("vid.menu"), t("tip.video"), &[], "").clicked() {
-                        self.toggle_drawer(Drawer::Video);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(i) = picked {
+                            self.set_mouse_pref(ctx, [MousePref::Auto, MousePref::Abs, MousePref::Rel][i]);
+                        }
+
+                        // Capturar / Soltar / Tomar control
+                        let agent = matches!(turn, Some(crate::share::Turn::Agent { .. }));
+                        let r = if agent {
+                            let r = kit::Btn::new(t("b.take")).kind(kit::Kind::Fill(k.agent, k.on_agent)).icon(Icon::Hand).min_width(118.0).show(ui);
+                            kit::tip(r, t("tip.take_t"), t("tip.take_d"), STOP_KEYS, t("tip.stop_note"))
+                        } else if self.captured {
+                            let r = kit::Btn::new(t("b.release")).kind(kit::Kind::Fill(k.cap, k.on_cap)).icon(Icon::Release).keys(ESC_KEYS).min_width(118.0).show(ui);
+                            kit::tip(r, t("tip.release_t"), t("tip.release_d"), ESC_KEYS, t("tip.shortcut"))
+                        } else if !self.linked() {
+                            let r = kit::Btn::new(t("b.nolink")).icon(Icon::Broken).enabled(false).min_width(118.0).show(ui);
+                            kit::tip(r, t("tip.nolink_t"), t("tip.nolink_d"), &[], "")
+                        } else {
+                            let r = kit::Btn::primary(t("b.capture")).icon(Icon::Capture).min_width(118.0).show(ui);
+                            kit::tip(r, t("tip.capture_t"), t("tip.capture_d"), ESC_KEYS, t("tip.esc_note"))
+                        };
+                        if r.clicked() {
+                            if agent {
+                                act = Some(self.share.take());
+                                self.set_capture(ctx, true);
+                            } else {
+                                let on = !self.captured;
+                                self.set_capture(ctx, on);
+                            }
+                        }
+
+
+                        let os_now = self.settings.target_os();
+                        let os_items: Vec<kit::Seg> = TargetOs::ALL.iter().map(|&o| kit::Seg { mark: kit::Mark::Os(o), label: String::new(), sub: None }).collect();
+                        let (picked, resps) = kit::seg_compact(ui, &os_items, os_now.and_then(|o| TargetOs::ALL.iter().position(|&x| x == o)));
+                        for (i, r) in resps.into_iter().enumerate() {
+                            let o = TargetOs::ALL[i];
+                            kit::tip(r, &tf!("os.tip_t", o.label()), t(os_desc(o)), &[], "");
+                        }
+                        if let Some(i) = picked {
+                            if let Some(ch) = self.settings.pick_os(TargetOs::ALL[i]) {
+                                self.apply_settings_change(ctx, ch);
+                            }
+                        }
+
+                    });
+                    let right = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(cx + cw + 20.0, full.min.y), full.max)).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
                         let r = kit::Btn::ghost(lbl(t("top.tools").into()), self.drawer == Some(Drawer::Tools)).icon_opt(icon(Icon::Tools)).show(ui);
                         if kit::tip(r, t("top.tools"), t("top.tools_tip"), &[], "").clicked() {
                             self.toggle_drawer(Drawer::Tools);
@@ -1391,7 +1403,37 @@ impl App {
                         if kit::tip(r, t("top.term"), t("tip.term"), &[], "").clicked() {
                             self.toggle_drawer(Drawer::Terminal);
                         }
+
+                        ui.add_space(4.0);
+                        vsep(ui);
+                        ui.add_space(4.0);
+                        let r = kit::Btn::ghost(lbl(t("vid.menu").into()), self.drawer == Some(Drawer::Video)).icon_opt(icon(Icon::Video)).show(ui);
+                        if kit::tip(r, t("vid.menu"), t("tip.video"), &[], "").clicked() {
+                            self.toggle_drawer(Drawer::Video);
+                        }
+
+                        let chord = self.opts.paste_chord.label();
+                        let chord_keys: Vec<&str> = chord.split('+').collect();
+                        let r = kit::Btn::ghost(lbl(t("paste.menu").into()), self.drawer == Some(Drawer::Paste)).icon_opt(icon(Icon::Paste)).show(ui);
+                        if kit::tip(r, t("pw.title"), t("tip.paste"), if self.opts.paste_chord == hook::PasteChord::Off { &[] } else { &chord_keys }, t("tip.paste_note")).clicked() {
+                            self.toggle_drawer(Drawer::Paste);
+                        }
+
+                        let r = kit::Btn::ghost(lbl(if k.hacker { "> teclas".to_string() } else { t("nav.keys").to_string() }), self.palette).icon_opt(icon(Icon::Keys)).show(ui);
+                        if kit::tip(r, t("nav.keys_t"), t("tip.keys"), &[], "").clicked() {
+                            self.palette = !self.palette;
+                            self.pal_q.clear();
+                            if self.palette {
+                                self.set_capture(ctx, false);
+                            }
+                        }
+
                     });
+                    let w = (center.response.rect.width(), right.response.rect.width());
+                    if (w.0 - self.bar_w.0).abs() > 0.5 || (w.1 - self.bar_w.1).abs() > 0.5 {
+                        self.bar_w = w;
+                        ctx.request_repaint();
+                    }
                     let _ = action;
                 });
             });
@@ -1685,6 +1727,20 @@ impl App {
             });
     }
 
+    /// Aplica un cambio de Ajustes (también los que se hacen desde la barra, como el sistema del servidor).
+    fn apply_settings_change(&mut self, ctx: &egui::Context, ch: crate::settings::Change) {
+        match ch {
+            crate::settings::Change::Layout(n) => self.set_layout(n),
+            crate::settings::Change::Opts(o, msg) => {
+                self.send(Cmd::SetOpts(o));
+                self.note(msg, false);
+            }
+            crate::settings::Change::Led(l) => self.send(Cmd::SetLed(l)),
+            crate::settings::Change::Lang => ctx.send_viewport_cmd(egui::ViewportCommand::Title(t("app.title").into())),
+            crate::settings::Change::Mouse(p) => self.set_mouse_pref(ctx, p),
+        }
+    }
+
     // ---- cajón lateral
     fn drawer_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, d: Drawer, action: &mut Option<Action>) {
         let k = theme::tk();
@@ -1752,16 +1808,8 @@ impl App {
                     }
                     Drawer::Settings => {
                         let info = crate::settings::Info { layout: &self.layout, mouse_abs: self.mode == MouseMode::Absolute, mouse_pref: self.mouse_pref, paste_chord: self.opts.paste_chord.label(), transport: &self.opts.transport_desc };
-                        match self.settings.body(ui, ctx, &info, &mut self.termp, &mut self.upd, self.fw) {
-                            Some(crate::settings::Change::Layout(n)) => self.set_layout(n),
-                            Some(crate::settings::Change::Opts(o, msg)) => {
-                                self.send(Cmd::SetOpts(o));
-                                self.note(msg, false);
-                            }
-                            Some(crate::settings::Change::Led(l)) => self.send(Cmd::SetLed(l)),
-                            Some(crate::settings::Change::Lang) => ctx.send_viewport_cmd(egui::ViewportCommand::Title(t("app.title").into())),
-                            Some(crate::settings::Change::Mouse(p)) => self.set_mouse_pref(ctx, p),
-                            None => {}
+                        if let Some(ch) = self.settings.body(ui, ctx, &info, &mut self.termp, &mut self.upd, self.fw) {
+                            self.apply_settings_change(ctx, ch);
                         }
                     }
                     Drawer::Tools => {

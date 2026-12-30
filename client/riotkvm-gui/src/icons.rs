@@ -127,15 +127,57 @@ pub enum Brand {
     Claude,
     OpenAi,
     Ollama,
+    Windows,
+    Apple,
+    Linux,
+    Wayland,
+    X11,
+}
+
+impl Brand {
+    fn src(self) -> (&'static str, &'static [u8]) {
+        match self {
+            Brand::Claude => ("bytes://riotkvm-brand-claude.svg", include_bytes!("../assets/logos/claude.svg")),
+            Brand::OpenAi => ("bytes://riotkvm-brand-openai.svg", include_bytes!("../assets/logos/openai.svg")),
+            Brand::Ollama => ("bytes://riotkvm-brand-ollama.svg", include_bytes!("../assets/logos/ollama.svg")),
+            Brand::Windows => ("bytes://riotkvm-brand-windows.svg", include_bytes!("../assets/logos/windows.svg")),
+            Brand::Apple => ("bytes://riotkvm-brand-apple.svg", include_bytes!("../assets/logos/apple.svg")),
+            Brand::Linux => ("bytes://riotkvm-brand-linux.svg", include_bytes!("../assets/logos/linux.svg")),
+            Brand::Wayland => ("bytes://riotkvm-brand-wayland.svg", include_bytes!("../assets/logos/wayland.svg")),
+            Brand::X11 => ("bytes://riotkvm-brand-x11.svg", include_bytes!("../assets/logos/x11.svg")),
+        }
+    }
+}
+
+/// Pinta el logo dentro de `rect`, teñido.
+pub fn paint_brand(ui: &egui::Ui, b: Brand, rect: Rect, color: Color32) {
+    let (uri, bytes) = b.src();
+    egui::Image::from_bytes(uri, bytes).tint(color).paint_at(ui, rect);
+}
+
+/// Marca del sistema del servidor: Windows, la manzana, o el pingüino con la insignia de X11 o de Wayland en la
+/// esquina (círculo del color de la marca, logo en el color de fondo y un aro del fondo que la separa del pingüino).
+pub fn paint_os(ui: &egui::Ui, os: riotkvm_core::session::TargetOs, rect: Rect, color: Color32, bg: Color32) {
+    use riotkvm_core::session::TargetOs;
+    let badge = match os {
+        TargetOs::Windows => return paint_brand(ui, Brand::Windows, rect.shrink(rect.width() * 0.08), color),
+        TargetOs::Macos => return paint_brand(ui, Brand::Apple, rect, color),
+        TargetOs::LinuxX11 => Brand::X11,
+        TargetOs::LinuxWayland => Brand::Wayland,
+    };
+    let s = rect.width();
+    paint_brand(ui, Brand::Linux, Rect::from_min_size(rect.min - egui::vec2(s * 0.12, s * 0.04), egui::Vec2::splat(s * 0.92)), color);
+    let c = rect.min + egui::vec2(s * 0.78, s * 0.80);
+    let r = s * 0.33;
+    let p = ui.painter();
+    p.circle_filled(c, r + s * 0.07, bg);
+    p.circle_filled(c, r, color);
+    paint_brand(ui, badge, Rect::from_center_size(c, egui::Vec2::splat(r * 1.3)), bg);
 }
 
 /// Pinta el logo en una fila, del tamaño y color dados.
 pub fn brand(ui: &mut egui::Ui, b: Brand, size: f32, color: Color32) -> egui::Response {
-    let (uri, bytes): (&str, &'static [u8]) = match b {
-        Brand::Claude => ("bytes://riotkvm-brand-claude.svg", include_bytes!("../assets/logos/claude.svg")),
-        Brand::OpenAi => ("bytes://riotkvm-brand-openai.svg", include_bytes!("../assets/logos/openai.svg")),
-        Brand::Ollama => ("bytes://riotkvm-brand-ollama.svg", include_bytes!("../assets/logos/ollama.svg")),
-    };
+    let (uri, bytes) = b.src();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     // los logos llenan su caja: un poco más pequeños que los iconos de trazo para que pesen lo mismo
     egui::Image::from_bytes(uri, bytes).tint(color).paint_at(ui, rect.shrink(size * 0.08));

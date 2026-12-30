@@ -39,7 +39,7 @@ impl Compat {
         SessionOpts { abs_buttons_via_rel: self.os.map(|o| o.abs_buttons_via_rel()).unwrap_or(self.via_rel) }
     }
 
-    /// `os=macos|windows|linux|fedora|manual` y `clicks=abs|rel` (solo cuenta en manual).
+    /// `os=macos|windows|x11|wayland|manual` (lee también los viejos linux/fedora) y `clicks=abs|rel` (solo cuenta en manual).
     pub fn from_text(t: &str) -> Compat {
         let mut c = Compat::default();
         let mut manual = false;
@@ -304,13 +304,19 @@ impl Settings {
         ui.label(egui::RichText::new(t("s.os_hint")).color(theme::tk().dim));
         ui.add_space(6.0);
         let before = self.compat;
-        ui.horizontal(|ui| {
-            for o in TargetOs::ALL {
-                if ui.selectable_label(self.compat.os == Some(o), o.label()).clicked() {
-                    self.compat = Compat { os: Some(o), via_rel: o.abs_buttons_via_rel() };
-                }
-            }
-        });
+        // el mismo control que en la barra superior, con el nombre de cada uno al pasar el ratón
+        let items: Vec<kit::Seg> = TargetOs::ALL.iter().map(|&o| kit::Seg { mark: kit::Mark::Os(o), label: String::new(), sub: None }).collect();
+        let (picked, resps) = kit::seg_compact(ui, &items, self.compat.os.and_then(|o| TargetOs::ALL.iter().position(|&x| x == o)));
+        for (r, o) in resps.into_iter().zip(TargetOs::ALL) {
+            r.on_hover_text(o.label());
+        }
+        if let Some(i) = picked {
+            let o = TargetOs::ALL[i];
+            self.compat = Compat { os: Some(o), via_rel: o.abs_buttons_via_rel() };
+        }
+        if let Some(o) = self.compat.os {
+            ui.label(egui::RichText::new(o.label()).size(12.0).color(theme::tk().dim));
+        }
         ui.add_space(6.0);
         egui::CollapsingHeader::new(t("s.advanced")).id_salt("advanced").default_open(self.compat.os.is_none()).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -329,6 +335,22 @@ impl Settings {
         } else if self.env_note.is_some() {
             ui.colored_label(theme::warn(), t("s.env_note"));
         }
+        self.commit_compat(before)
+    }
+
+    /// Sistema elegido (None = a mano, en Avanzado).
+    pub fn target_os(&self) -> Option<TargetOs> {
+        self.compat.os
+    }
+
+    /// Elige el sistema del servidor desde fuera de Ajustes (barra superior).
+    pub fn pick_os(&mut self, o: TargetOs) -> Option<Change> {
+        let before = self.compat;
+        self.compat = Compat { os: Some(o), via_rel: o.abs_buttons_via_rel() };
+        self.commit_compat(before)
+    }
+
+    fn commit_compat(&mut self, before: Compat) -> Option<Change> {
         if self.compat == before {
             return None;
         }
