@@ -727,11 +727,13 @@ impl App {
                 self.black_since = None;
             }
         }
-        // RGBA -> Color32 SIN copia (mismo búfer: alineación 1 y longitud múltiplo de 4); con alfa 255 premultiplicado =
-        // sin premultiplicar. Solo si el búfer no encaja (no debería) se copia.
-        let pixels: Vec<Color32> = bytemuck::allocation::try_cast_vec(rgba).unwrap_or_else(|(_, v)| bytemuck::pod_collect_to_vec(&v));
+        // RGBA -> Color32: Color32 va alineado a 4 y el Vec<u8> a 1, así que no se puede reinterpretar el búfer: se copia
+        // una vez (con alfa 255, premultiplicado = sin premultiplicar)
+        let pixels: Vec<Color32> = bytemuck::pod_collect_to_vec(&rgba);
         let img = egui::ColorImage::new([w as usize, h as usize], pixels);
         match &mut self.tex {
+            // mismo tamaño: se actualiza la textura que ya hay en la GPU en vez de crear otra
+            Some(t) if t.size() == [w as usize, h as usize] => t.set_partial([0, 0], img, TextureOptions::LINEAR),
             Some(t) => t.set(img, TextureOptions::LINEAR),
             None => self.tex = Some(ctx.load_texture("video", img, TextureOptions::LINEAR)),
         }
@@ -1726,20 +1728,24 @@ impl App {
                     // el tiempo de ida y vuelta del enlace, con nombre (antes un «0 ms» suelto)
                     let rtt = self.rtt_us.map(|r| format!(" · {}", tf!("bar.ping", (r as f64 / 1000.0).max(1.0).round()))).unwrap_or_default();
                     let errs = ERRORS.load(Relaxed);
-                    let ws = riotkvm_core::latency::snapshot();
-                    let mut det = tf!(
-                        "bar.stats",
-                        self.vsize.0, self.vsize.1, format!("{:.1}", self.age_ms), format!("{:.1}", self.age_end_ms), format!("{:.1}", self.dec_ms),
-                        self.video.latest.dropped.load(std::sync::atomic::Ordering::Relaxed),
-                        KEYS.load(Relaxed), BUTTONS.load(Relaxed), MOVES.load(Relaxed), errs, if self.hook_ok { "ok" } else { "NO" }, dlog::HOOK_SEEN.load(Relaxed)
-                    );
-                    if let Some(r) = self.rtt_us {
-                        det.push_str(&format!("\nRTT {:.1} ms", r as f64 / 1000.0));
+                    // el detalle (con las latencias: ordenar 4096 muestras bajo el cerrojo del BLE) solo al pasar por encima
+                    let r = ui.label(egui::RichText::new(format!("{}p · {:.0} fps{rtt}", self.vsize.1, self.fps)).size(12.0).color(k.dim));
+                    if r.hovered() {
+                        let ws = riotkvm_core::latency::snapshot();
+                        let mut det = tf!(
+                            "bar.stats",
+                            self.vsize.0, self.vsize.1, format!("{:.1}", self.age_ms), format!("{:.1}", self.age_end_ms), format!("{:.1}", self.dec_ms),
+                            self.video.latest.dropped.load(std::sync::atomic::Ordering::Relaxed),
+                            KEYS.load(Relaxed), BUTTONS.load(Relaxed), MOVES.load(Relaxed), errs, if self.hook_ok { "ok" } else { "NO" }, dlog::HOOK_SEEN.load(Relaxed)
+                        );
+                        if let Some(r) = self.rtt_us {
+                            det.push_str(&format!("\nRTT {:.1} ms", r as f64 / 1000.0));
+                        }
+                        if ws.writes > 0 {
+                            det.push_str(&format!("\n{} p50 {:.1} p99 {:.1} ms (n {}) · write {:.2} ms", t("bar.ev_write"), ws.ev_p50_ms, ws.ev_p99_ms, ws.ev_n, ws.write_avg_ms));
+                        }
+                        r.on_hover_text(det);
                     }
-                    if ws.writes > 0 {
-                        det.push_str(&format!("\n{} p50 {:.1} p99 {:.1} ms (n {}) · write {:.2} ms", t("bar.ev_write"), ws.ev_p50_ms, ws.ev_p99_ms, ws.ev_n, ws.write_avg_ms));
-                    }
-                    ui.label(egui::RichText::new(format!("{}p · {:.0} fps{rtt}", self.vsize.1, self.fps)).size(12.0).color(k.dim)).on_hover_text(det);
                     if errs > 0 {
                         ui.label(egui::RichText::new(format!("err {errs}")).size(12.0).color(k.err));
                     }

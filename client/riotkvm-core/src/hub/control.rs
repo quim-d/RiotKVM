@@ -237,6 +237,11 @@ impl Control {
         self.changed();
     }
 
+    /// Lo último que hizo un agente (sin copiar el historial: se llama en cada fotograma).
+    pub fn last_agent_action(&self) -> Option<String> {
+        self.inner.lock().unwrap().history.iter().rev().find(|h| !h.agent.is_empty()).map(|h| h.what.clone())
+    }
+
     pub fn history(&self) -> Vec<Hist> {
         self.inner.lock().unwrap().history.iter().cloned().collect()
     }

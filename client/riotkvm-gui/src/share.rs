@@ -108,7 +108,7 @@ impl Share {
             return None;
         }
         Some(match holder {
-            Holder::Agent => Turn::Agent { name: agent.unwrap_or_default(), last: self.control.history().iter().rev().find(|h| !h.agent.is_empty()).map(|h| h.what.clone()) },
+            Holder::Agent => Turn::Agent { name: agent.unwrap_or_default(), last: self.control.last_agent_action() },
             Holder::Human(why) => Turn::You { stopped: why == Why::Stopped, private: self.control.private() },
         })
     }
