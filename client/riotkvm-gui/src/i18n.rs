@@ -146,7 +146,7 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("vid.m720_60", ["720p60 · fluïdesa", "720p60 · fluidez", "720p60 · smooth"]),
     ("vid.m720_30", ["720p30 · lleuger", "720p30 · ligero", "720p30 · light"]),
     ("vid.mode_missing", ["el mode {0} no existeix en aquesta font: s'usa {1}", "el modo {0} no existe en esta fuente: se usa {1}", "mode {0} isn't available on this source: using {1}"]),
-    ("vid.none_err", ["Sense vídeo: {0}\nSi diu «recursos», un altre programa usa la capturadora. Reintent cada 2 s.", "Sin vídeo: {0}\nSi dice «recursos», otro programa usa la capturadora. Reintento cada 2 s.", "No video: {0}\nIf it says «recursos», another program uses the capture card. Retrying every 2 s."]),
+    ("vid.none_err", ["Sense vídeo: {0}\nSi diu «recursos», un altre programa usa la capturadora. Es reintenta cada 2 s.", "Sin vídeo: {0}\nSi dice «recursos», otro programa usa la capturadora. Reintento cada 2 s.", "No video: {0}\nIf it says «recursos», another program uses the capture card. Retrying every 2 s."]),
     ("vid.waiting", ["Esperant el vídeo...", "Esperando vídeo...", "Waiting for video..."]),
     // menú Enviar teclas
     ("keys.menu", ["Envia tecles", "Enviar teclas", "Send keys"]),
@@ -181,7 +181,7 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("n.typing", ["teclejant {0} caràcters (Esc cancel·la)...", "tecleando {0} caracteres (Esc cancela)...", "typing {0} characters (Esc cancels)..."]),
     ("n.bad_combo", ["combinació no vàlida: {0}", "combinación no válida: {0}", "invalid key combo: {0}"]),
     ("n.sending", ["enviant: {0}", "enviando: {0}", "sending: {0}"]),
-    ("n.repeating", ["repetint {0} cada {1} ms durant {2} s (Esc para)", "repitiendo {0} cada {1} ms durante {2} s (Esc para)", "repeating {0} every {1} ms for {2} s (Esc stops)"]),
+    ("n.repeating", ["repetint {0} cada {1} ms durant {2} s (Esc atura)", "repitiendo {0} cada {1} ms durante {2} s (Esc para)", "repeating {0} every {1} ms for {2} s (Esc stops)"]),
     ("n.layout", ["distribució del teclat del servidor: {0}", "distribución del teclado del servidor: {0}", "server keyboard layout: {0}"]),
     ("n.target", ["equip controlat: {0} (clics {1})", "equipo controlado: {0} (clics {1})", "controlled machine: {0} (clicks {1})"]),
     ("n.via_rel", ["pel ratolí relatiu", "por el ratón relativo", "via the relative mouse"]),
