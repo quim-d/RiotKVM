@@ -77,6 +77,8 @@ pub struct Kvm {
     moved: bool,
     /// `flush` tras cada acción (CLI). La GUI lo desactiva y llama a `flush()` cuando le conviene.
     pub auto_flush: bool,
+    /// Temporizadores de 1 ms (pausas entre teclas) solo mientras hay un dongle que manejar.
+    _timer: crate::rt::FineTimer,
 }
 
 impl Kvm {
@@ -89,6 +91,7 @@ impl Kvm {
             abs_pos: (P::ABS_MAX / 2, P::ABS_MAX / 2),
             moved: false,
             auto_flush: true,
+            _timer: crate::rt::FineTimer::new(),
         })
     }
 

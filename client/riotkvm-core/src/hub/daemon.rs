@@ -162,8 +162,9 @@ pub fn run_daemon(opts: DaemonOpts, screen: Arc<dyn Screen>) -> Result<bool> {
     let host = Arc::new(Daemon { choice: opts.choice, link: Mutex::new(Link::default()), epoch: control.epoch(), last: Mutex::new(Instant::now()) });
     let srv = serve(None, host.clone(), screen, control.clone()).map_err(|e| Error::Transport(format!("socket local: {e}")))?;
     let Some(srv) = srv else { return Ok(false) };
+    // vigilancia de `quit` y de la inactividad: no hace falta mirar más de 5 veces por segundo
     while !srv.quitting() {
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(200));
         if control.clients() > 0 {
             *host.last.lock().unwrap() = Instant::now();
         } else if host.last.lock().unwrap().elapsed() > opts.idle {

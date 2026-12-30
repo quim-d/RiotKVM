@@ -301,7 +301,6 @@ fn main() {
             std::process::exit(if ok.unwrap_or(false) { 0 } else { 1 });
         }
     }
-    riotkvm_core::rt::timer_resolution_1ms();
     let idle = Duration::from_secs(session::env("IDLE").and_then(|v| v.parse().ok()).unwrap_or(IDLE_RELEASE).max(1));
     let sess = Rc::new(RefCell::new(Session::new()));
     let inflight = Arc::new(Mutex::new(Inflight::default()));
