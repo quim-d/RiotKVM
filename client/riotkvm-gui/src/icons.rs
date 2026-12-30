@@ -5,9 +5,9 @@ use eframe::egui::{self, Color32, Rect};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
-    /// Garfio de abordaje: capturar.
+    /// Esquinas de encuadre con el puntero dentro: capturar (teclado y ratón van al servidor).
     Capture,
-    /// El garfio se suelta hacia arriba: soltar.
+    /// Las esquinas con una flecha que sale: soltar.
     Release,
     /// Mano que agarra: tomar el control al agente.
     Hand,
@@ -79,8 +79,8 @@ impl Icon {
 
     fn path(self) -> &'static str {
         match self {
-            Icon::Capture => "M12 2.5a1.6 1.6 0 1 0 0 3.2a1.6 1.6 0 1 0 0-3.2 M12 5.7V18 M9 9h6 M12 18c-3.6 0-6-2.2-6.4-5.4 M4.2 14.2l1.4-1.6 1.8 1.2 M12 18c3.6 0 6-2.2 6.4-5.4 M19.8 14.2l-1.4-1.6-1.8 1.2",
-            Icon::Release => "M12 21.5a1.6 1.6 0 1 0 0-3.2a1.6 1.6 0 1 0 0 3.2 M12 18.3V8 M12 8c-3.4 0-5.6 1.8-6 4.6 M12 8c3.4 0 5.6 1.8 6 4.6 M8.5 5.5L12 2l3.5 3.5",
+            Icon::Capture => "M4 8.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3 M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3 M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3 M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3 M9 8.5l7.5 3-3.1 1.1-1.1 3.1z",
+            Icon::Release => "M4 8.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3 M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3 M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3 M10.5 13.5L20 4 M14.5 4H20v5.5",
             Icon::Hand => "M8 12.5V5.5a1.5 1.5 0 0 1 3 0V11 M11 10.5V4a1.5 1.5 0 0 1 3 0v6.5 M14 10.5V5.5a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7h-.5a5.5 5.5 0 0 1-4.4-2.2l-2.6-3.5a1.6 1.6 0 0 1 2.4-2.1L8 14.5",
             Icon::Broken => "M10.5 7.5L8 5a3 3 0 0 0-4.2 4.2l2.5 2.5 M13.5 16.5L16 19a3 3 0 0 0 4.2-4.2l-2.5-2.5 M8.5 15.5l1.5-1.5 M15.5 8.5L14 10 M3 21l3-3 M21 3l-3 3",
             Icon::Keys => "M4 6.5h16a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M6 10h.01 M9 10h.01 M12 10h.01 M15 10h.01 M18 10h.01 M8 14h8",

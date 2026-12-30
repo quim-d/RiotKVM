@@ -20,6 +20,7 @@ pub enum Kind {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+#[allow(dead_code)]
 pub enum Size {
     Sm,
     Md,
@@ -68,6 +69,7 @@ impl<'a> Btn<'a> {
     pub fn small(self) -> Self {
         self.size(Size::Sm)
     }
+    #[allow(dead_code)]
     pub fn large(self) -> Self {
         self.size(Size::Lg)
     }

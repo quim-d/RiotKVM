@@ -1245,19 +1245,20 @@ impl App {
                     };
                     let skull = if k.hacker {
                         if let Some(tex) = &self.skull {
-                            let r = ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(24.0)).sense(Sense::hover()));
+                            let r = ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(32.0)).sense(Sense::hover()));
                             let s = r.rect.width() / 64.0;
-                            for x in [23.0, 41.0] {
-                                let c = r.rect.min + Vec2::new(x * s, 21.0 * s);
-                                ui.painter().circle_filled(c, 4.6 * s, Color32::BLACK);
-                                ui.painter().circle_filled(c, 3.6 * s, eyes);
+                            // centros reales de las cuencas del dibujo de 64 px (medidos en el PNG): el disco de color
+                            // llena el ojo y deja visible el aro negro de la cuenca
+                            for x in [20.3, 42.3] {
+                                let c = r.rect.min + Vec2::new(x * s, 23.0 * s);
+                                ui.painter().circle_filled(c, 5.8 * s, eyes);
                             }
                             Some(r)
                         } else {
                             None
                         }
                     } else {
-                        let r = icons::show(ui, Icon::Skull, 24.0, k.ink);
+                        let r = icons::show(ui, Icon::Skull, 30.0, k.ink);
                         let s = r.rect.width() / 24.0;
                         for x in [8.0, 13.0] {
                             ui.painter().rect_filled(Rect::from_min_size(r.rect.min + Vec2::new(x * s, 10.0 * s), Vec2::splat(3.0 * s)), 0.0, eyes);
@@ -1298,16 +1299,16 @@ impl App {
                     // Capturar / Soltar / Tomar control
                     let agent = matches!(turn, Some(crate::share::Turn::Agent { .. }));
                     let r = if agent {
-                        let r = kit::Btn::new(t("b.take")).kind(kit::Kind::Fill(k.agent, k.on_agent)).icon(Icon::Hand).large().min_width(150.0).show(ui);
+                        let r = kit::Btn::new(t("b.take")).kind(kit::Kind::Fill(k.agent, k.on_agent)).icon(Icon::Hand).min_width(118.0).show(ui);
                         kit::tip(r, t("tip.take_t"), t("tip.take_d"), STOP_KEYS, t("tip.stop_note"))
                     } else if self.captured {
-                        let r = kit::Btn::new(t("b.release")).kind(kit::Kind::Fill(k.cap, k.on_cap)).icon(Icon::Release).large().keys(ESC_KEYS).min_width(150.0).show(ui);
+                        let r = kit::Btn::new(t("b.release")).kind(kit::Kind::Fill(k.cap, k.on_cap)).icon(Icon::Release).keys(ESC_KEYS).min_width(118.0).show(ui);
                         kit::tip(r, t("tip.release_t"), t("tip.release_d"), ESC_KEYS, t("tip.shortcut"))
                     } else if !self.linked() {
-                        let r = kit::Btn::new(t("b.nolink")).icon(Icon::Broken).large().enabled(false).min_width(150.0).show(ui);
+                        let r = kit::Btn::new(t("b.nolink")).icon(Icon::Broken).enabled(false).min_width(118.0).show(ui);
                         kit::tip(r, t("tip.nolink_t"), t("tip.nolink_d"), &[], "")
                     } else {
-                        let r = kit::Btn::primary(t("b.capture")).icon(Icon::Capture).large().min_width(150.0).show(ui);
+                        let r = kit::Btn::primary(t("b.capture")).icon(Icon::Capture).min_width(118.0).show(ui);
                         kit::tip(r, t("tip.capture_t"), t("tip.capture_d"), ESC_KEYS, t("tip.esc_note"))
                     };
                     if r.clicked() {
