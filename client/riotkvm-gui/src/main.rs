@@ -233,7 +233,10 @@ fn main() -> eframe::Result {
     };
     let layout = riotkvm_core::config::effective_layout(a.layout.as_deref());
     let layout = riotkvm_core::layouts::canonical(&layout).unwrap_or("es").to_string();
-    let mut vb = eframe::egui::ViewportBuilder::default().with_title(i18n::t("app.title")).with_inner_size([1100.0, 700.0]);
+    let mut vb = eframe::egui::ViewportBuilder::default().with_title(i18n::t("app.title")).with_inner_size(
+        // (pruebas/capturas) RIOTKVM_GUI_SIZE=ANCHOxALTO
+        riotkvm_core::config::env("GUI_SIZE").and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.trim().parse().ok()?, h.trim().parse().ok()?]))).unwrap_or([1100.0, 700.0]),
+    );
     if let Ok(img) = image::load_from_memory(include_bytes!("../assets/skull_64.png")) {
         let img = img.to_rgba8();
         let (w, h) = img.dimensions();

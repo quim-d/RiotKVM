@@ -1338,7 +1338,7 @@ impl App {
                             self.drawer = Some(Drawer::Tools);
                         }
                     }
-                    // tres zonas: marca a la izquierda, el control (ratón · Capturar · sistema) centrado en la ventana y todas
+                    // tres zonas: marca a la izquierda, el control (ratón · Capturar · sistema) centrado entre ellas y todas
                     // las acciones a la derecha. Los anchos de las zonas son los del fotograma anterior.
                     let full = ui.max_rect();
                     let left_end = ui.cursor().min.x;
@@ -1349,7 +1349,10 @@ impl App {
                     let compact = need < if k.hacker { 600.0 } else { 640.0 } + if agent_on { 100.0 } else { 0.0 };
                     let icon = |i: Icon| if k.hacker && !compact { None } else { Some(i) };
                     let lbl = |s: String| if compact { String::new() } else { s };
-                    let cx = (full.center().x - cw / 2.0).max(left_end + 20.0).min((full.max.x - rw - 20.0 - cw).max(left_end + 20.0));
+                    // el control va centrado en el hueco entre la marca y las acciones (mismo aire a cada lado), no
+                    // en la ventana: con las acciones con nombre, la zona derecha es mucho más ancha que la izquierda
+                    let gap = ((full.max.x - rw) - left_end - cw).max(40.0);
+                    let cx = left_end + gap / 2.0;
                     let center = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(cx, full.min.y), Pos2::new(full.max.x, full.max.y))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         // ratón y sistema del servidor: siempre a la vista (RiotKVM aún no es robusto), pero compactos y
