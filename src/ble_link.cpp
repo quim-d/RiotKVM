@@ -642,7 +642,9 @@ namespace {
 // Windows concede 7,5 ms a ratos y rechaza (HCI 59) o revierte: insistir pronto y luego mas espaciado
 void serviceParams() {
   if (cur == NONE || g_itvl <= wantMax()) return;
-  uint32_t now = millis(), gap = g_updTries < 3 ? 200 : g_updTries < 10 ? 500 : 10000;
+  // el intento FALLBACK_TRIES (ya pidiendo 15 ms) sale a los 500 ms, no tras los 10 s de espera: si no, macOS se quedaba
+  // ~15 s en 30 ms tras cada conexion
+  uint32_t now = millis(), gap = g_updTries < 3 ? 200 : g_updTries <= FALLBACK_TRIES ? 500 : 10000;
   if (now - g_updAt >= gap) { requestParams(cur); readConn(cur); }
 }
 
