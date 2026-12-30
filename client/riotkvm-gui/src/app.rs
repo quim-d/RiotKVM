@@ -201,6 +201,8 @@ pub struct App {
     area_seen: (Option<riotkvm_video::bars::Area>, Instant),
     /// Desde cuándo llegan cuadros enteros en negro (#6): señal sin imagen (BIOS, pantalla apagada o en reposo).
     black_since: Option<Instant>,
+    /// Alto de la pestaña del vídeo en el último fotograma (para ceñir pestaña y marco a la imagen).
+    tab_h: f32,
     mode: MouseMode,
     captured: bool,
     hook_ok: bool,
@@ -328,6 +330,7 @@ impl App {
             area: [0, 0, 0, 0],
             area_seen: (None, Instant::now()),
             black_since: None,
+            tab_h: 30.0,
             mode,
             captured: false,
             hook_ok,
@@ -1270,8 +1273,8 @@ impl App {
                             ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::splat(20.0)));
                         }
                     }
+                    // el mismo texto en los tres temas (antes hacker decía «C · FULL»)
                     let mode_label = match mode_letter.as_deref() {
-                        Some(l) if k.hacker => format!("{l} · {mode_name}"),
                         Some(_) => tf!("top.mode", title_case(mode_name)),
                         None => t("top.mode_none").to_string(),
                     };
@@ -1360,6 +1363,10 @@ impl App {
                     if kit::tip(r, t("pw.title"), t("tip.paste"), if self.opts.paste_chord == hook::PasteChord::Off { &[] } else { &chord_keys }, t("tip.paste_note")).clicked() {
                         self.toggle_drawer(Drawer::Paste);
                     }
+                    // enviar (Teclas, Pegar) | ver (Vídeo)
+                    ui.add_space(4.0);
+                    vsep(ui);
+                    ui.add_space(4.0);
                     let r = kit::Btn::ghost(lbl(t("vid.menu").into()), self.drawer == Some(Drawer::Video)).icon_opt(icon(Icon::Video)).show(ui);
                     if kit::tip(r, t("vid.menu"), t("tip.video"), &[], "").clicked() {
                         self.toggle_drawer(Drawer::Video);
@@ -1425,8 +1432,22 @@ impl App {
         let (mut hov, mut clicked) = (false, false);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(k.bg).inner_margin(egui::Margin { left: 16, right: 16, top: 12, bottom: 12 })).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            // pestaña y marco ceñidos a la imagen (sin bandas grises dentro del marco), centrados en el hueco
+            let all = ui.available_rect_before_wrap();
+            let tab_h = self.tab_h;
+            let (fw, fh) = match &self.tex {
+                Some(_) => {
+                    let (vw, vh) = (self.vsize.0.max(1) as f32, self.vsize.1.max(1) as f32);
+                    let s = ((all.width() - 4.0) / vw).min((all.height() - tab_h - 4.0) / vh).max(0.01);
+                    (vw * s + 4.0, vh * s + 4.0)
+                }
+                None => (all.width(), all.height() - tab_h),
+            };
+            let block = Rect::from_min_size(Pos2::new(all.center().x - fw / 2.0, all.min.y + ((all.height() - fh - tab_h) / 2.0).max(0.0)), Vec2::new(fw, fh + tab_h));
+            let tab_rect = Rect::from_min_size(block.min, Vec2::new(fw, tab_h));
+            let frame_rect = Rect::from_min_size(block.min + Vec2::new(0.0, tab_h), Vec2::new(fw, fh));
             // pestaña
-            ui.horizontal(|ui| {
+            let tab_resp = ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(tab_rect.min, Vec2::new(fw, 80.0))), |ui| ui.horizontal(|ui| {
                 let (bg, fg) = if k.hacker {
                     (tab.color, theme::NEGRO)
                 } else if tab.warn {
@@ -1484,10 +1505,15 @@ impl App {
                         let _ = r;
                     }
                 });
-            });
+            }));
+            let h = tab_resp.inner.response.rect.height();
+            if (h - self.tab_h).abs() > 0.5 {
+                self.tab_h = h;
+                ctx.request_repaint();
+            }
             // marco del vídeo: su color dice quién manda
-            let avail = ui.available_rect_before_wrap();
-            let resp = ui.allocate_rect(avail, Sense::click_and_drag());
+            let avail = frame_rect;
+            let resp = ui.interact(avail, ui.make_persistent_id("video-frame"), Sense::click_and_drag());
             let cr = egui::CornerRadius { nw: 0, ne: k.rl, sw: k.rl, se: k.rl };
             let frame_col = if tab.neutral && !k.hacker { k.line_strong } else { tab.color };
             ui.painter().rect_filled(avail, cr, k.video_bg);
@@ -1578,18 +1604,36 @@ impl App {
                     ui.add_space(10.0);
                     if let Some((_, _, leds, sd, mode, boot)) = &self.status {
                         // la SD solo es un fallo en los modos que la usan (A Cargo, C Full); en Boarding o sin modo, «no aplica»
-                        let sd_txt = if *sd { ("sd".to_string(), k.ink) } else if matches!(mode.as_deref(), Some("A") | Some("C")) { (t("st.sd_none").into(), k.err) } else { ("sd —".into(), k.dim) };
-                        ui.label(egui::RichText::new(sd_txt.0).size(12.0).color(sd_txt.1));
+                        // la SD con su punto, como los nodos de la cadena
+                        let (sd_label, sd_ink, sd_dot, sd_fill) = if *sd {
+                            ("sd".to_string(), k.ink, k.ok, true)
+                        } else if matches!(mode.as_deref(), Some("A") | Some("C")) {
+                            (t("st.sd_none").into(), k.err, k.err, true)
+                        } else {
+                            ("sd".into(), k.dim, k.off, false)
+                        };
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 12.0), Sense::hover());
+                        kit::dot(ui.painter(), r.center(), sd_dot, sd_fill);
+                        ui.label(egui::RichText::new(sd_label).size(12.0).color(sd_ink)).on_hover_text(t("st.sd_tip"));
                         if *boot {
                             kit::warn_badge(ui, t("bar.bios"));
                         }
                         ui.add_space(6.0);
-                        for (bit, n) in [(1u8, "Num"), (2, "Caps"), (4, "Scroll")] {
-                            kit::keycaps(ui, &[n], if leds & bit != 0 { k.led_on } else { k.off });
-                        }
+                        // luces del teclado del servidor: encendida = rellena; apagada = solo el contorno, legible
+                        let leds_r = ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for (bit, n) in [(1u8, "Num"), (2, "Caps"), (4, "Scroll")] {
+                                let on = leds & bit != 0;
+                                let w = kit::keys_width(ui, &[n], 11.0);
+                                let (r, _) = ui.allocate_exact_size(Vec2::new(w, 18.0), Sense::hover());
+                                kit::paint_keys(ui.painter(), r.left_center(), &[n], 11.0, if on { k.led_on } else { k.dim }, if on { Some(theme::tint(k.led_on)) } else { None });
+                            }
+                        });
+                        leds_r.response.on_hover_text(t("st.leds_tip"));
                     }
                     ui.add_space(10.0);
-                    let rtt = self.rtt_us.map(|r| format!(" · {:.0} ms", r as f64 / 1000.0)).unwrap_or_default();
+                    // el tiempo de ida y vuelta del enlace, con nombre (antes un «0 ms» suelto)
+                    let rtt = self.rtt_us.map(|r| format!(" · {}", tf!("bar.ping", (r as f64 / 1000.0).max(1.0).round()))).unwrap_or_default();
                     let errs = ERRORS.load(Relaxed);
                     let ws = riotkvm_core::latency::snapshot();
                     let mut det = tf!(
@@ -1654,12 +1698,14 @@ impl App {
         let mut close = false;
         // se ensancha arrastrando el borde izquierdo (el terminal recuerda su ancho)
         let term = d == Drawer::Terminal;
-        let pid = if term { "drawer-term" } else { "drawer" };
+        // Ajustes lleva su lista de secciones a la izquierda: más ancho por defecto y su propio tamaño guardado
+        let set = d == Drawer::Settings;
+        let pid = if term { "drawer-term" } else if set { "drawer-settings" } else { "drawer" };
         let max_w = (ctx.content_rect().width() - 360.0).max(380.0);
         let panel = egui::Panel::right(pid)
             .resizable(true)
-            .default_size(if term { self.termp.width } else { 400.0 })
-            .size_range(if term { 360.0..=max_w } else { 340.0..=max_w.min(720.0) });
+            .default_size(if term { self.termp.width } else if set { 500.0_f32.min(max_w) } else { 400.0 })
+            .size_range(if term { 360.0..=max_w } else if set { 440.0_f32.min(max_w)..=max_w.min(760.0) } else { 340.0..=max_w.min(720.0) });
         let shown = panel
             .frame(egui::Frame::new().fill(k.surface).inner_margin(if term { egui::Margin { left: 10, right: 8, top: 8, bottom: 6 } } else { egui::Margin { left: 18, right: 14, top: 12, bottom: 12 } }).stroke(egui::Stroke::new(1.0, if k.hacker { k.accent } else { k.line })))
             .show(ui, |ui| {
@@ -1683,8 +1729,9 @@ impl App {
                 if term {
                     ui.add_space(6.0);
                 } else {
-                    ui.separator();
                     ui.add_space(4.0);
+                    ui.painter().hline(ui.max_rect().x_range(), ui.cursor().min.y, egui::Stroke::new(1.0, k.line));
+                    ui.add_space(10.0);
                 }
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 match d {
@@ -1696,7 +1743,12 @@ impl App {
                     }
                     Drawer::Video => self.video_body(ui),
                     Drawer::Paste => self.paste_body(ui, action),
-                    Drawer::Agent => self.share.body(ui),
+                    Drawer::Agent => {
+                        if self.share.body(ui) {
+                            self.settings.show_terminal();
+                            self.drawer = Some(Drawer::Settings);
+                        }
+                    }
                     Drawer::Settings => {
                         let info = crate::settings::Info { layout: &self.layout, mouse_abs: self.mode == MouseMode::Absolute, mouse_pref: self.mouse_pref, paste_chord: self.opts.paste_chord.label(), transport: &self.opts.transport_desc };
                         match self.settings.body(ui, ctx, &info, &mut self.termp, &mut self.upd, self.fw) {
@@ -1820,9 +1872,23 @@ impl App {
         });
         ui.add_space(8.0);
         kit::section(ui, t("pw.how"));
-        ui.radio_value(&mut self.paste.physical, false, t("paste.by_layout"));
-        ui.radio_value(&mut self.paste.physical, true, t("paste.physical"));
-        ui.add(egui::Slider::new(&mut self.paste.per_key_ms, 0..=50).text(t("paste.ms")));
+        // las dos formas como tarjetas, igual que el resto de cajones
+        for (phys, title, desc) in [(false, t("pw.by_layout_t"), t("pw.by_layout_d")), (true, t("pw.physical_t"), t("pw.physical_d"))] {
+            let on = self.paste.physical == phys;
+            if kit::option_card(ui, on, k.accent, title, desc, |ui| {
+                icons::show(ui, if phys { Icon::Keys } else { Icon::Paste }, 18.0, if on { k.accent } else { k.dim });
+            })
+            .clicked()
+            {
+                self.paste.physical = phys;
+            }
+        }
+        ui.add_space(8.0);
+        // la velocidad con un solo control: el deslizador, con su valor escrito al lado
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut self.paste.per_key_ms, 0..=50).show_value(false));
+            ui.label(egui::RichText::new(tf!("pw.per_key", self.paste.per_key_ms)).color(k.ink));
+        });
         ui.checkbox(&mut self.paste.confirm_always, tf!("paste.confirm", CONFIRM_OVER));
     }
 
@@ -1860,7 +1926,14 @@ impl App {
                 ui.separator();
                 egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                     ui.add_space(4.0);
+                    // agrupada por secciones con su encabezado (antes cada fila repetía «Sistema» a la derecha)
+                    let mut last_g = "";
                     for (g, label, combo) in &list {
+                        if *g != last_g {
+                            last_g = g;
+                            let (hr, _) = ui.allocate_exact_size(Vec2::new(620.0, 28.0), Sense::hover());
+                            ui.painter().text(Pos2::new(hr.min.x + 16.0, hr.max.y - 7.0), egui::Align2::LEFT_BOTTOM, theme::case(g), theme::bold(11.0), k.dim);
+                        }
                         let shown = t_or(label);
                         let keys: Vec<&str> = shown.split(['+', '/']).map(str::trim).filter(|s| !s.is_empty()).collect();
                         let (r, resp) = ui.allocate_exact_size(Vec2::new(620.0, 34.0), Sense::click());
@@ -1868,7 +1941,6 @@ impl App {
                             ui.painter().rect_filled(r.shrink2(Vec2::new(6.0, 1.0)), egui::CornerRadius::same(k.rs), k.hov);
                         }
                         kit::paint_keys(ui.painter(), Pos2::new(r.min.x + 16.0, r.center().y), &keys, 12.0, k.ink, if k.hacker { None } else { Some(k.key_bg) });
-                        ui.painter().text(Pos2::new(r.max.x - 16.0, r.center().y), egui::Align2::RIGHT_CENTER, *g, theme::regular(11.0), k.dim);
                         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             *action = Some(Action::Keys(combo.to_string()));
                             close = true;
@@ -1900,6 +1972,8 @@ impl App {
                             }
                         }
                     });
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(t("tip.repeat")).size(11.5).color(k.dim));
                 });
             });
         });

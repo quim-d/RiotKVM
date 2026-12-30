@@ -3,6 +3,7 @@
 //! La ventana es la única dueña del dongle y de la capturadora; los agentes entran por el socket local (`riotkvm_core::hub`).
 
 use crate::i18n::t;
+use crate::icons::Icon;
 use crate::{kit, theme, tf};
 use eframe::egui::{self, Color32, Key, Modifiers, RichText};
 use riotkvm_core::hub::{self, Control, Holder, Server, SessionHost, Why};
@@ -108,12 +109,14 @@ impl Share {
     }
 
     /// Contenido del cajón «Agente»: modo privado, historial y permisos.
-    pub fn body(&mut self, ui: &mut egui::Ui) {
+    /// Devuelve `true` si se pide ir a Ajustes › Terminal (conectar un agente).
+    pub fn body(&mut self, ui: &mut egui::Ui) -> bool {
         let k = theme::tk();
         if self.server.is_none() {
             ui.label(RichText::new(self.error.clone().unwrap_or_else(|| t("sh.off").into())).color(k.dim));
-            return;
+            return false;
         }
+        let mut to_setup = false;
         let private = self.control.private();
         if kit::option_card(ui, private, k.accent, t("sh.private"), t("sh.private_tip"), |ui| {
             let mut p = private;
@@ -126,7 +129,14 @@ impl Share {
         kit::section(ui, t("sh.history"));
         let h = self.control.history();
         if h.is_empty() {
-            ui.label(RichText::new(t("sh.empty")).color(k.dim));
+            // vacío: cómo conectar uno, con el botón que lleva a hacerlo
+            ui.label(RichText::new(t("sh.empty")).color(k.ink));
+            ui.label(RichText::new(t("sh.how")).color(k.dim));
+            ui.add_space(6.0);
+            if kit::Btn::new(t("sh.setup")).icon(Icon::Terminal).show(ui).clicked() {
+                to_setup = true;
+            }
+            ui.add_space(6.0);
         }
         egui::ScrollArea::vertical().id_salt("agent-history").max_height(420.0).stick_to_bottom(true).show(ui, |ui| {
             for e in &h {
@@ -145,6 +155,7 @@ impl Share {
         if kit::tip(kit::Btn::danger(t("sh.forget")).show(ui), t("sh.forget"), t("sh.forget_tip"), &[], "").clicked() {
             self.control.forget_permissions();
         }
+        to_setup
     }
 
     /// Petición de permiso de un agente (diálogo centrado).

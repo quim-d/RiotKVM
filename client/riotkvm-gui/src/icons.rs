@@ -13,7 +13,7 @@ pub enum Icon {
     Hand,
     /// Cabo roto: sin enlace.
     Broken,
-    /// Dos teclas, una detrás de otra: combinaciones y teclas especiales.
+    /// Teclado con su barra espaciadora: combinaciones y teclas especiales.
     Keys,
     /// Hoja que baja al teclado: pegar texto.
     Paste,
@@ -23,7 +23,7 @@ pub enum Icon {
     Settings,
     /// El dongle con el rayo del flasheo: tools.
     Tools,
-    /// Catalejo: vídeo / capturadora.
+    /// Pantalla con «play»: vídeo / capturadora.
     Video,
     /// Ratón.
     Mouse,
@@ -35,6 +35,18 @@ pub enum Icon {
     Terminal,
     Close,
     Skull,
+    /// Dos unidades de rack: el servidor (Ajustes).
+    Server,
+    /// Círculo mitad y mitad: apariencia (tema).
+    Look,
+    /// Bombilla: la luz del dongle.
+    Light,
+    /// Globo: idioma.
+    Lang,
+    /// «i» en un círculo: información y versiones.
+    Info,
+    /// Flecha en círculo: volver a buscar / reintentar.
+    Refresh,
 }
 
 impl Icon {
@@ -56,6 +68,12 @@ impl Icon {
             Icon::Terminal => "terminal",
             Icon::Close => "close",
             Icon::Skull => "skull",
+            Icon::Server => "server",
+            Icon::Look => "look",
+            Icon::Light => "light",
+            Icon::Lang => "lang",
+            Icon::Info => "info",
+            Icon::Refresh => "refresh",
         }
     }
 
@@ -65,17 +83,23 @@ impl Icon {
             Icon::Release => "M12 21.5a1.6 1.6 0 1 0 0-3.2a1.6 1.6 0 1 0 0 3.2 M12 18.3V8 M12 8c-3.4 0-5.6 1.8-6 4.6 M12 8c3.4 0 5.6 1.8 6 4.6 M8.5 5.5L12 2l3.5 3.5",
             Icon::Hand => "M8 12.5V5.5a1.5 1.5 0 0 1 3 0V11 M11 10.5V4a1.5 1.5 0 0 1 3 0v6.5 M14 10.5V5.5a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7h-.5a5.5 5.5 0 0 1-4.4-2.2l-2.6-3.5a1.6 1.6 0 0 1 2.4-2.1L8 14.5",
             Icon::Broken => "M10.5 7.5L8 5a3 3 0 0 0-4.2 4.2l2.5 2.5 M13.5 16.5L16 19a3 3 0 0 0 4.2-4.2l-2.5-2.5 M8.5 15.5l1.5-1.5 M15.5 8.5L14 10 M3 21l3-3 M21 3l-3 3",
-            Icon::Keys => "M9.5 6.5V5l1.8-1.8h7.4L20.5 5v7.4l-1.8 1.8h-2.2 M3.5 10.6l1.8-1.8h7.4l1.8 1.8v7.6l-1.8 1.8H5.3l-1.8-1.8z M5.3 8.8v9.4h7.4V8.8 M7.4 15.2h3.2",
+            Icon::Keys => "M4 6.5h16a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M6 10h.01 M9 10h.01 M12 10h.01 M15 10h.01 M18 10h.01 M8 14h8",
             Icon::Paste => "M6 2.5h8l4 4V12 M14 2.5v4h4 M6 2.5V12 M9 7h3 M9 9.8h6 M12 13v6 M9.3 16.3L12 19l2.7-2.7 M3.5 21.5h17",
             Icon::Agent => "M15 4.5a5 5 0 0 0-6.5 4.8v2.2L5 20h5.5a6.5 6.5 0 0 0 6.5-6.5V9 M15 4.5c2.6.3 4.5 2 4.5 4.3L17 10 M13.6 8.2h.01 M8.5 14.5c1.5.3 3-.2 4-1.5",
             Icon::Settings => "M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4 M12 2v8 M12 14v8 M2 12h8 M14 12h8 M4.9 4.9l5.7 5.7 M13.4 13.4l5.7 5.7 M19.1 4.9l-5.7 5.7 M10.6 13.4l-5.7 5.7",
             Icon::Tools => "M8 3h8v4H8z M6.5 7h11v14h-11z M10 4.5v1 M14 4.5v1 M12.8 10l-2.6 4h3.6l-2.6 4",
-            Icon::Video => "M3 16.5l11-6.4 2.2 3.8-11 6.4z M14 10.1l4.3-2.5 2.2 3.8-4.3 2.5 M8 18.2L6.5 22 M9.5 17.3L11 21",
+            Icon::Video => "M3.5 4.5h17A1.5 1.5 0 0 1 22 6v10a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 16V6a1.5 1.5 0 0 1 1.5-1.5z M8.5 21h7 M12 17.5V21 M10.2 8.2l4.6 2.8-4.6 2.8z",
             Icon::Mouse => "M12 2.5c-3.3 0-6 2.7-6 6v7c0 3.3 2.7 6 6 6s6-2.7 6-6v-7c0-3.3-2.7-6-6-6z M12 2.5V9 M6 9h12 M12 5v1.5",
             Icon::Abs => "M12 3v5 M12 16v5 M3 12h5 M16 12h5 M12 11v2 M11 12h2",
             Icon::Rel => "M12 4v16 M4 12h16 M9.5 6.5L12 4l2.5 2.5 M9.5 17.5L12 20l2.5-2.5 M6.5 9.5L4 12l2.5 2.5 M17.5 9.5L20 12l-2.5 2.5",
             Icon::Terminal => "M12 2.8a9.2 9.2 0 1 0 0 18.4a9.2 9.2 0 1 0 0-18.4 M12 5.6a6.4 6.4 0 1 0 0 12.8a6.4 6.4 0 1 0 0-12.8 M12 4.2v.01 M12 19.8v.01 M4.2 12h.01 M19.8 12h.01 M9 10l2.2 2-2.2 2 M12.6 14.2h2.6",
             Icon::Close => "M6 6l12 12 M18 6L6 18",
+            Icon::Server => "M5 3.5h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z M5 13.5h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z M7.5 7h.01 M7.5 17h.01 M11 7h5.5 M11 17h5.5",
+            Icon::Look => "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M12 3v18 M12 7h5.5 M12 10.3h7.8 M12 13.7h7.8 M12 17h5.5",
+            Icon::Light => "M9.2 18h5.6 M10.2 21h3.6 M12 2.8a6.2 6.2 0 0 0-3.7 11.2c.8.6 1.2 1.4 1.2 2.3v.2h5v-.2c0-.9.4-1.7 1.2-2.3A6.2 6.2 0 0 0 12 2.8z",
+            Icon::Lang => "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M3.3 9.5h17.4 M3.3 14.5h17.4 M12 3c-2.4 2.6-3.6 5.6-3.6 9s1.2 6.4 3.6 9 M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9",
+            Icon::Info => "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M12 11v5.5 M12 7.6v.01",
+            Icon::Refresh => "M19.5 12a7.5 7.5 0 1 1-2.2-5.3 M19.5 4v4.5H15",
             Icon::Skull => "M5 11a7 7 0 1 1 14 0v3l-2 1v3H7v-3l-2-1z M10 18v-2 M12 18v-2 M14 18v-2",
         }
     }

@@ -222,36 +222,50 @@ impl Settings {
     }
 
     pub fn body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, info: &Info, term: &mut crate::termpanel::TermPanel, upd: &mut crate::updates::Updates, fw: Option<riotkvm_core::FwVersion>) -> Option<Change> {
+        // dos columnas: las secciones a la izquierda (caben las 7 sin partirse) y su contenido a la derecha
+        const TABS: [(Tab, Icon, &str); 7] = [
+            (Tab::Target, Icon::Server, "s.tab_target"),
+            (Tab::Look, Icon::Look, "s.tab_look"),
+            (Tab::Keyboard, Icon::Keys, "s.tab_keyboard"),
+            (Tab::Light, Icon::Light, "s.tab_light"),
+            (Tab::Lang, Icon::Lang, "s.tab_lang"),
+            (Tab::Terminal, Icon::Terminal, "s.tab_term"),
+            (Tab::Info, Icon::Info, "s.tab_info"),
+        ];
         let k = theme::tk();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (tab, key) in [(Tab::Target, "s.tab_target"), (Tab::Look, "s.tab_look"), (Tab::Keyboard, "s.tab_keyboard"), (Tab::Light, "s.tab_light"), (Tab::Lang, "s.tab_lang"), (Tab::Terminal, "s.tab_term"), (Tab::Info, "s.tab_info")] {
-                if kit::Btn::ghost(t(key), self.tab == tab).small().show(ui).clicked() {
-                    self.tab = tab;
-                }
+        let items: Vec<(Icon, &str)> = TABS.iter().map(|&(_, i, key)| (i, t(key))).collect();
+        let sel = TABS.iter().position(|&(tab, ..)| tab == self.tab).unwrap_or(0);
+        let mut out = None;
+        ui.horizontal_top(|ui| {
+            let nav_w = 124.0;
+            if let Some(i) = kit::nav(ui, &items, sel, nav_w) {
+                self.tab = TABS[i].0;
             }
+            let x = ui.cursor().min.x + 6.0;
+            ui.painter().vline(x, ui.max_rect().y_range(), egui::Stroke::new(1.0, k.line));
+            ui.add_space(14.0);
+            ui.vertical(|ui| {
+                out = egui::ScrollArea::vertical().id_salt("settings-body").auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(ui, |ui| match self.tab {
+                    Tab::Target => self.target_tab(ui, info),
+                    Tab::Look => look_tab(ui, ctx),
+                    Tab::Keyboard => keyboard_tab(ui, info),
+                    Tab::Light => self.light_tab(ui),
+                    Tab::Lang => lang_tab(ui),
+                    Tab::Terminal => {
+                        term.settings_ui(ui);
+                        None
+                    }
+                    Tab::Info => {
+                        upd.ui(ui, fw);
+                        ui.add_space(6.0);
+                        info_tab(ui, info);
+                        None
+                    }
+                })
+                .inner;
+            });
         });
-        ui.add_space(2.0);
-        ui.painter().hline(ui.max_rect().x_range(), ui.cursor().min.y, egui::Stroke::new(1.0, k.line));
-        ui.add_space(8.0);
-        egui::ScrollArea::vertical().id_salt("settings-body").auto_shrink([false, false]).show(ui, |ui| match self.tab {
-            Tab::Target => self.target_tab(ui, info),
-            Tab::Look => look_tab(ui, ctx),
-            Tab::Keyboard => keyboard_tab(ui, info),
-            Tab::Light => self.light_tab(ui),
-            Tab::Lang => lang_tab(ui),
-            Tab::Terminal => {
-                term.settings_ui(ui);
-                None
-            }
-            Tab::Info => {
-                upd.ui(ui, fw);
-                ui.separator();
-                info_tab(ui, info);
-                None
-            }
-        })
-        .inner
+        out
     }
 
     fn target_tab(&mut self, ui: &mut egui::Ui, info: &Info) -> Option<Change> {
@@ -438,11 +452,19 @@ fn lang_tab(ui: &mut egui::Ui) -> Option<Change> {
 }
 
 fn info_tab(ui: &mut egui::Ui, info: &Info) {
-    ui.label(tf!("s.info_mouse", if info.mouse_abs { t("s.abs") } else { t("s.rel_bios") }));
+    // lo elegido y, en automático, lo que se usa ahora (antes decía «absoluto» con Auto elegido)
+    let now = if info.mouse_abs { t("s.abs") } else { t("s.rel_bios") };
+    let mouse = match info.mouse_pref {
+        crate::app::MousePref::Auto => format!("{} ({now})", t("s.auto").to_lowercase()),
+        crate::app::MousePref::Abs => t("s.abs").to_string(),
+        crate::app::MousePref::Rel => t("s.rel").to_string(),
+    };
+    ui.label(tf!("s.info_mouse", mouse));
     ui.label(tf!("s.info_release", hook::ESCAPE_HELP));
     ui.label(tf!("s.info_paste", info.paste_chord));
-    ui.separator();
-    ui.label(egui::RichText::new(format!("RiotKVM {} · {}", env!("CARGO_PKG_VERSION"), info.transport)).color(theme::tk().dim));
+    // la versión ya sale arriba, en Versiones: aquí solo el enlace
+    ui.label(tf!("s.info_link", info.transport));
+    ui.add_space(6.0);
     repo_link(ui);
 }
 

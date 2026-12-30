@@ -357,3 +357,76 @@ pub fn dot(p: &egui::Painter, c: Pos2, color: Color32, filled: bool) {
 pub fn center_text(p: &egui::Painter, pos: Pos2, text: &str, size: f32, color: Color32) {
     p.text(pos, Align2::CENTER_CENTER, text, theme::regular(size), color);
 }
+
+/// Barra de pestañas con subrayado: la elegida en acento y negrita con una raya de 2 px apoyada en la línea de abajo;
+/// el hover solo oscurece el texto (nunca pinta fondo: no se confunde con la elegida). Devuelve la pestaña pulsada.
+pub fn tabs(ui: &mut Ui, items: &[&str], selected: usize, enabled: bool) -> Option<usize> {
+    let k = tk();
+    let mut out = None;
+    let top = ui.cursor().min.y;
+    let h = 30.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        for (i, &label) in items.iter().enumerate() {
+            let on = i == selected;
+            let font = if on { theme::bold(13.0) } else { theme::regular(13.0) };
+            let g = ui.painter().layout_no_wrap(theme::case(label), font, Color32::PLACEHOLDER);
+            let sense = if enabled { Sense::click() } else { Sense::hover() };
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(g.size().x, h), sense);
+            let hov = enabled && resp.hovered();
+            let fg = if on { k.accent } else if hov { k.ink } else { k.nav };
+            ui.painter().galley(Pos2::new(rect.min.x, rect.center().y - g.size().y / 2.0 - 1.0), g, fg);
+            if on {
+                ui.painter().line_segment([Pos2::new(rect.min.x, rect.max.y - 1.0), Pos2::new(rect.max.x, rect.max.y - 1.0)], Stroke::new(2.0, k.accent));
+            }
+            if resp.has_focus() {
+                ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(k.rs), Stroke::new(2.0, k.accent), StrokeKind::Outside);
+            }
+            if resp.clicked() && !on {
+                out = Some(i);
+            }
+            if enabled {
+                resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            }
+        }
+    });
+    // la línea de la barra, pegada a las pestañas (la raya de la elegida va encima)
+    let y = top + h;
+    ui.painter().line_segment([Pos2::new(ui.max_rect().min.x, y), Pos2::new(ui.max_rect().max.x, y)], Stroke::new(1.0, k.line));
+    out
+}
+
+/// Lista de secciones en columna (Ajustes): la elegida con barra de acento a la izquierda, texto en tinta y negrita;
+/// el hover solo cambia el color del texto. Devuelve la sección pulsada.
+pub fn nav(ui: &mut Ui, items: &[(Icon, &str)], selected: usize, width: f32) -> Option<usize> {
+    let k = tk();
+    let mut out = None;
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (i, &(icon, label)) in items.iter().enumerate() {
+            let on = i == selected;
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
+            let hov = resp.hovered();
+            let fg = if on { k.ink } else if hov { k.ink } else { k.nav };
+            let p = ui.painter();
+            if on {
+                p.rect_filled(rect, CornerRadius::same(if k.hacker { 0 } else { k.rs }), k.hov);
+                p.rect_filled(Rect::from_min_size(rect.min + Vec2::new(0.0, 6.0), Vec2::new(3.0, rect.height() - 12.0)), CornerRadius::same(if k.hacker { 0 } else { 2 }), k.accent);
+            }
+            let ic = if on { k.accent } else { fg };
+            icons::paint(ui, icon, Rect::from_center_size(Pos2::new(rect.min.x + 18.0, rect.center().y), Vec2::splat(15.0)), ic);
+            let font = if on { theme::bold(13.0) } else { theme::regular(13.0) };
+            let g = ui.painter().layout(theme::case(label), font, fg, width - 36.0);
+            ui.painter().galley(Pos2::new(rect.min.x + 32.0, rect.center().y - g.size().y / 2.0), g, fg);
+            if resp.has_focus() {
+                ui.painter().rect_stroke(rect.expand(1.0), CornerRadius::same(k.rs), Stroke::new(2.0, k.accent), StrokeKind::Outside);
+            }
+            if resp.clicked() && !on {
+                out = Some(i);
+            }
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+    });
+    out
+}

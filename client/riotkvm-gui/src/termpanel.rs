@@ -254,12 +254,13 @@ impl TermPanel {
         if let Some(e) = &self.err {
             ui.label(egui::RichText::new(tf!("tm.err", e)).size(12.0).color(k.err));
         }
-        let foot_h = 18.0;
+        // alto real del pie (texto + separación): con 18 px quedaba cortado por la barra inferior
+        let foot_h = ui.text_style_height(&egui::TextStyle::Body).max(16.0) + ui.spacing().item_spacing.y * 2.0 + 4.0;
         let pal = palette();
         let ring = k.accent;
         self.focused = false;
         if let Some(term) = self.term.as_mut() {
-            let h = (ui.available_height() - foot_h - 4.0).max(80.0);
+            let h = (ui.available_height() - foot_h - 6.0).max(80.0);
             ui.allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
                 let r = term.ui(ui, &pal, ring, keys_ok, self.font);
                 self.focused = r.has_focus();
