@@ -54,6 +54,9 @@ impl Confirm {
     }
 }
 
+/// Aviso de que el transporte tiene eventos o un error que recoger (ver [`Transport::set_waker`]).
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
 pub trait Transport: Send {
     fn name(&self) -> &str;
     fn send(&mut self, line: &str, wait: bool) -> Result<Option<String>>;
@@ -78,6 +81,11 @@ pub trait Transport: Send {
     /// Eventos asíncronos del transporte (estado del enlace, estado del dongle empujado por EVT...).
     fn poll_events(&mut self) -> Vec<TEvent> {
         Vec::new()
+    }
+    /// Pide que se llame a `w` cada vez que haya algo nuevo en `poll_events` o en `poll_error`, para que quien los
+    /// recoge duerma en vez de sondear. `false` = el transporte no avisa (hay que sondear).
+    fn set_waker(&mut self, _w: Waker) -> bool {
+        false
     }
     /// `true` si el transporte se reconecta solo (BLE): un fallo de enlace NO exige abrir otro transporte.
     fn self_healing(&self) -> bool {

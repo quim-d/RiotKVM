@@ -59,6 +59,9 @@ pub enum Cmd {
     Share(Arc<Control>),
     /// Orden de un agente conectado por el socket local.
     Agent(AgentCmd),
+    /// Interna: el transporte tiene eventos o un error que recoger (ver `Transport::set_waker`). No hace nada más.
+    #[doc(hidden)]
+    Wake,
     Quit,
 }
 
@@ -282,6 +285,7 @@ impl Session {
         let layout = layout.to_string();
         let (tx, rx) = channel::<Cmd>();
         let (etx, events) = channel::<Event>();
+        let wake_tx = tx.clone();
         let join = std::thread::Builder::new()
             .name("riotkvm-session".into())
             .spawn(move || {
@@ -292,7 +296,7 @@ impl Session {
                         n();
                     }
                 };
-                run(&mut connect, &layout, rx, &emit, &cancel2, opts);
+                run(&mut connect, &layout, rx, wake_tx, &emit, &cancel2, opts);
             })
             .map_err(|e| Error::Transport(e.to_string()))?;
         Ok(Session { tx, events, cancel, join: Some(join) })
@@ -352,7 +356,7 @@ fn apply(k: &mut Kvm, co: &mut MouseCoalescer, c: Cmd, opts: SessionOpts) -> Res
         Cmd::Repeat { .. } | Cmd::Paste(_) => Ok(()), // los trata `run` (necesitan eventos y cancelación)
         Cmd::Type(s) => k.type_text(&s, 0.0),
         Cmd::ReleaseAll => k.release_all(),
-        Cmd::Share(_) | Cmd::Agent(_) | Cmd::SetOpts(_) | Cmd::SetLed(_) | Cmd::SetName(_) | Cmd::SetMode(_) | Cmd::Owners | Cmd::ForgetOwner(_) | Cmd::Quit | Cmd::MouseAbs { .. } | Cmd::MouseRel { .. } => Ok(()), // los trata `run`
+        Cmd::Share(_) | Cmd::Agent(_) | Cmd::SetOpts(_) | Cmd::SetLed(_) | Cmd::SetName(_) | Cmd::SetMode(_) | Cmd::Owners | Cmd::ForgetOwner(_) | Cmd::Wake | Cmd::Quit | Cmd::MouseAbs { .. } | Cmd::MouseRel { .. } => Ok(()), // los trata `run`
     }
 }
 
@@ -608,7 +612,7 @@ fn agent_run(k: &mut Kvm, c: AgentCmd, err: &mut Option<Error>, active: &mut boo
     }
 }
 
-fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(Event), cancel: &AtomicBool, mut opts: SessionOpts) {
+fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, wake_tx: Sender<Cmd>, emit: &dyn Fn(Event), cancel: &AtomicBool, mut opts: SessionOpts) {
     let mut kvm: Option<Kvm> = None;
     let mut co = MouseCoalescer::default();
     let mut next_retry = Instant::now();
@@ -622,12 +626,24 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
     let mut agent_err: Option<Error> = None; // de los envíos sin espera del agente, hasta que lo pregunte
     let mut agent_active = false; // hay envíos del agente sin confirmar
     let mut need_led = true; // leer la luz (y reenviar `led`) tras (re)conectar
+    // el transporte avisa (Cmd::Wake) cuando tiene eventos o un error: sin él, el BLE se sondeaba cada 40 ms
+    let wake_pending = Arc::new(AtomicBool::new(false));
+    let waker: crate::transport::Waker = {
+        let p = wake_pending.clone();
+        Arc::new(move || {
+            if !p.swap(true, Ordering::AcqRel) {
+                let _ = wake_tx.send(Cmd::Wake);
+            }
+        })
+    };
+    let mut wakes = false; // el transporte actual avisa
 
     loop {
         if kvm.is_none() && Instant::now() >= next_retry {
             match connect().and_then(|t| Kvm::new(t, layout)) {
                 Ok(mut k) => {
                     k.auto_flush = false;
+                    wakes = k.t.set_waker(waker.clone());
                     match k.t.link_state() {
                         Some(s) => emit(Event::Link(s)),
                         None => emit(Event::Link(LinkState::Connected { name: k.t.name().to_string(), mtu: 0 })),
@@ -656,11 +672,18 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
         let due = if kvm.is_some() { next_poll } else { next_retry };
         let mut wait = due.saturating_duration_since(Instant::now());
         if healing {
-            wait = wait.min(Duration::from_millis(40)); // eventos del transporte (estado de enlace, EVT)
             // con el enlace caído `next_poll` no avanza (solo se sondea con enlace): sin esto, `wait` es 0 y el hilo
             // gira sin parar (100 % de un núcleo mientras no hay dongle)
-            if wait.is_zero() && !kvm.as_ref().and_then(|k| k.t.link_state()).map(|s| s.is_connected()).unwrap_or(true) {
-                wait = Duration::from_millis(40);
+            let down = !kvm.as_ref().and_then(|k| k.t.link_state()).map(|s| s.is_connected()).unwrap_or(true);
+            if wakes {
+                if down {
+                    wait = Duration::from_secs(1); // el cambio de enlace llega como aviso
+                }
+            } else {
+                wait = wait.min(Duration::from_millis(40)); // eventos del transporte (estado de enlace, EVT)
+                if wait.is_zero() && down {
+                    wait = Duration::from_millis(40);
+                }
             }
         }
         let mut batch = Vec::new();
@@ -674,6 +697,9 @@ fn run(connect: &mut Connector, layout: &str, rx: Receiver<Cmd>, emit: &dyn Fn(E
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        // antes de recoger eventos: lo que llegue a partir de aquí vuelve a avisar
+        wake_pending.store(false, Ordering::Release);
+        batch.retain(|c| !matches!(c, Cmd::Wake));
         let quit = batch.iter().any(|c| matches!(c, Cmd::Quit));
         // la última `SetOpts` del lote queda vigente aunque no haya enlace (o se corte a mitad de lote)
         let last_opts = batch.iter().rev().find_map(|c| if let Cmd::SetOpts(o) = c { Some(*o) } else { None });

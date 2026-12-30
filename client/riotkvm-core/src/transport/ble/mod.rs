@@ -242,6 +242,16 @@ struct Shared {
     events: Mutex<VecDeque<TEvent>>,
     trace: Arc<Trace>,
     security: Mutex<Option<SecInfo>>,
+    /// Aviso a la sesión de que hay eventos o un error (ver `Transport::set_waker`).
+    waker: Mutex<Option<super::Waker>>,
+}
+
+impl Shared {
+    fn wake(&self) {
+        if let Some(w) = self.waker.lock().unwrap().as_ref() {
+            w();
+        }
+    }
 }
 
 pub struct BleTransport {
@@ -264,6 +274,7 @@ impl BleTransport {
             events: Mutex::new(VecDeque::new()),
             trace: Arc::new(Trace::new(Trace::CAP)),
             security: Mutex::new(None),
+            waker: Mutex::new(None),
         });
         let (sh, o, tx2) = (shared.clone(), opts.clone(), tx.clone());
         let join = std::thread::Builder::new()
@@ -397,7 +408,7 @@ fn handshake(link: &mut dyn GattLink, rx: &Receiver<Inbox>, carry: &mut VecDeque
                     if let Some(k) = a.paired {
                         let r = ctl.keyring.lock().unwrap().add(&did, dongle_name, &k, Some(&link.id()));
                         ctl.paired(&did);
-                        sh.events.lock().unwrap().push_back(TEvent::Paired(r.map(|_| sec::hex(&did)).map_err(|e| e.message().to_string())));
+                        push_event(sh, TEvent::Paired(r.map(|_| sec::hex(&did)).map_err(|e| e.message().to_string())));
                     } else {
                         ctl.keyring.lock().unwrap().seen_as(&did, &link.id());
                     }
@@ -506,6 +517,11 @@ impl Transport for BleTransport {
         true
     }
 
+    fn set_waker(&mut self, w: super::Waker) -> bool {
+        *self.shared.waker.lock().unwrap() = Some(w);
+        true
+    }
+
     fn link_state(&self) -> Option<LinkState> {
         Some(self.shared.state.lock().unwrap().clone())
     }
@@ -544,7 +560,7 @@ fn set_state(sh: &Shared, s: LinkState) {
     if *g != s {
         *g = s.clone();
         drop(g);
-        sh.events.lock().unwrap().push_back(TEvent::Link(s));
+        push_event(sh, TEvent::Link(s));
     }
 }
 
@@ -557,7 +573,7 @@ fn drop_unsent(sh: &Shared, m: Inbox) {
             let _ = r.send(Err(down()));
         }
         Inbox::Out { reply: None, .. } => {
-            sh.pending_err.lock().unwrap().get_or_insert(Error::Transport("enlace BLE perdido a mitad del envío: parte no ha salido".into()));
+            defer_err(sh, Error::Transport("enlace BLE perdido a mitad del envío: parte no ha salido".into()));
         }
         Inbox::Flush(r) => {
             let _ = r.send(Ok(()));
@@ -738,7 +754,7 @@ impl LinkThread {
                     link.disconnect();
                     if self.opts.ctl.prefs().pair.is_some() {
                         self.opts.ctl.pair_failed();
-                        self.sh.events.lock().unwrap().push_back(TEvent::Paired(Err(e.message().to_string())));
+                        push_event(&self.sh, TEvent::Paired(Err(e.message().to_string())));
                     }
                     self.reconnecting(e.message().to_string());
                     // no es tuyo, sin respuesta...: sin martillear al dongle (atento a Close y a un cambio de dongle)
@@ -749,7 +765,7 @@ impl LinkThread {
         let mtu = link.mtu();
         let secure = info.secure;
         *self.sh.security.lock().unwrap() = Some(info.clone());
-        self.sh.events.lock().unwrap().push_back(TEvent::Security(info));
+        push_event(&self.sh, TEvent::Security(info));
         // el nombre de INFO manda sobre el anunciado: macOS/Windows cachean el nombre GAP de un dispositivo ya visto
         set_state(&self.sh, LinkState::Connected { name, mtu });
         Setup::Ready(Box::new(Conn {
@@ -1014,7 +1030,7 @@ impl Conn {
                     let _ = w.reply.send(Ok(line));
                 }
             }
-            Decoded::Status(line) => sh.events.lock().unwrap().push_back(TEvent::StatusLine(line)),
+            Decoded::Status(line) => push_event(sh, TEvent::StatusLine(line)),
             Decoded::Err(m) => defer_err(sh, Error::Device(m)),
             Decoded::Synced { seq, err } => {
                 if self.sync.as_ref().is_some_and(|p| p.0 == seq) {
@@ -1034,7 +1050,7 @@ impl Conn {
                 if self.ping.as_ref().is_some_and(|p| p.0 == seq) {
                     let (_, t, r) = self.ping.take().unwrap();
                     let d = t.elapsed();
-                    sh.events.lock().unwrap().push_back(TEvent::Rtt(d.as_micros() as u64));
+                    push_event(sh, TEvent::Rtt(d.as_micros() as u64));
                     let _ = r.send(Ok(d));
                 }
             }
@@ -1115,9 +1131,16 @@ fn reply_or_defer(sh: &Shared, reply: Option<Sender<Result<String>>>, r: Result<
     }
 }
 
-/// Primer error diferido (se devuelve en el siguiente `flush`/`poll_error`).
+/// Primer error diferido (se devuelve en el siguiente `flush`/`poll_error`). Despierta a la sesión.
 fn defer_err(sh: &Shared, e: Error) {
     sh.pending_err.lock().unwrap().get_or_insert(e);
+    sh.wake();
+}
+
+/// Evento para `poll_events`. Despierta a la sesión (no tiene que sondear).
+fn push_event(sh: &Shared, e: TEvent) {
+    sh.events.lock().unwrap().push_back(e);
+    sh.wake();
 }
 
 fn too_big(len: usize, max: usize) -> Error {
