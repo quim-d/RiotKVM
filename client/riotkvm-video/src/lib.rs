@@ -135,6 +135,10 @@ impl Latest {
     pub fn set_error(&self, e: impl Into<String>) {
         *self.err.lock().unwrap() = Some(e.into());
     }
+    /// Como `error().is_some()`, sin copiar el texto (la GUI lo mira en cada cuadro).
+    pub fn has_error(&self) -> bool {
+        self.err.lock().unwrap().is_some()
+    }
     pub fn error(&self) -> Option<String> {
         self.err.lock().unwrap().clone()
     }

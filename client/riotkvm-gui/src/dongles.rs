@@ -7,7 +7,7 @@
 use crate::i18n::t;
 use crate::{kit, theme, tf};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Vec2};
-use riotkvm_core::dongles::{self, Standing};
+use riotkvm_core::dongles::{self, Standing, Store};
 use riotkvm_core::sec::{self, Owner};
 use riotkvm_core::session::Cmd;
 use riotkvm_core::transport::ble::{BleCtl, Seen};
@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 
 /// Cada cuánto se vuelve a escanear mientras la pestaña está a la vista.
 const RESCAN: Duration = Duration::from_secs(6);
+/// Cuánto vale la copia del almacén de emparejados: releer `dongles.json` en cada cuadro (60/s con vídeo) es
+/// leer y parsear el fichero sin necesidad; otro proceso que empareje se ve en como mucho este tiempo.
+const STORE_TTL: Duration = Duration::from_secs(1);
 
 pub struct DonglesTab {
     ctl: Option<Arc<BleCtl>>,
@@ -33,11 +36,15 @@ pub struct DonglesTab {
     confirm_take: Option<String>,
     confirm_free: bool,
     cmds: Vec<Cmd>,
+    /// Copia del almacén de emparejados y cuándo se leyó (ver [`STORE_TTL`]).
+    store: Option<(Instant, Store)>,
+    /// Algo de este cuadro lo ha cambiado (olvidar): releerlo en el siguiente.
+    store_stale: bool,
 }
 
 impl Default for DonglesTab {
     fn default() -> Self {
-        DonglesTab { ctl: None, choice: Choice::Mock, seen: None, scan_rx: None, last_scan: None, sec: None, owners: None, owners_asked: false, confirm_take: None, confirm_free: false, cmds: Vec::new() }
+        DonglesTab { ctl: None, choice: Choice::Mock, seen: None, scan_rx: None, last_scan: None, sec: None, owners: None, owners_asked: false, confirm_take: None, confirm_free: false, cmds: Vec::new(), store: None, store_stale: false }
     }
 }
 
@@ -52,6 +59,7 @@ impl DonglesTab {
         self.owners = None;
         self.owners_asked = false;
         self.last_scan = None; // el estado de la lista cambia: escanear ya
+        self.store = None;
     }
 
     pub fn on_link(&mut self, connected: bool) {
@@ -65,6 +73,7 @@ impl DonglesTab {
 
     pub fn on_paired(&mut self, _r: Result<String, String>) {
         self.last_scan = None;
+        self.store = None;
     }
 
     pub fn on_owners(&mut self, r: Result<Vec<Owner>, String>) {
@@ -105,10 +114,13 @@ impl DonglesTab {
         }
         self.scan(ctx);
         ctx.request_repaint_after(RESCAN);
-        let store = {
-            let mut s = ctl.keyring.lock().unwrap();
-            s.reload();
-            s.clone()
+        let (read_at, store) = match self.store.take() {
+            Some((at, s)) if at.elapsed() < STORE_TTL => (at, s),
+            _ => {
+                let mut s = ctl.keyring.lock().unwrap();
+                s.reload();
+                (Instant::now(), s.clone())
+            }
         };
         let connected = self.sec.as_ref().and_then(|s| s.dongle_id.as_deref()).and_then(sec::parse_id);
 
@@ -168,6 +180,7 @@ impl DonglesTab {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if kit::tip(kit::Btn::new(t("dg.forget")).small().show(ui), t("dg.forget"), t("dg.forget_tip"), &[], "").clicked() {
                             let _ = ctl.keyring.lock().unwrap().forget(&id);
+                            self.store_stale = true;
                         }
                     });
                 });
@@ -177,6 +190,9 @@ impl DonglesTab {
         ui.label(RichText::new(t("dg.boot_help")).small().color(k.dim));
         ui.add_space(8.0);
         self.owners_ui(ui, &ctl, dongle_name);
+        if !std::mem::take(&mut self.store_stale) {
+            self.store = Some((read_at, store));
+        }
     }
 
     fn row(&mut self, ui: &mut egui::Ui, ctl: &BleCtl, d: &Seen, name: &str, id: Option<&str>, st: Standing) {
@@ -211,6 +227,7 @@ impl DonglesTab {
                     Standing::Mine | Standing::InUse => {
                         if kit::tip(kit::Btn::new(t("dg.forget")).small().show(ui), t("dg.forget"), t("dg.forget_tip"), &[], "").clicked() {
                             let _ = ctl.keyring.lock().unwrap().forget(id);
+                            self.store_stale = true;
                         }
                         if kit::Btn::primary(t("dg.connect")).small().show(ui).clicked() {
                             if st == Standing::InUse {
@@ -314,6 +331,7 @@ impl DonglesTab {
                     self.cmds.push(Cmd::ForgetOwner(0xFF));
                     if let Some(id) = &s.dongle_id {
                         let _ = ctl.keyring.lock().unwrap().forget(id);
+                        self.store_stale = true;
                     }
                     ctl.auto();
                 }

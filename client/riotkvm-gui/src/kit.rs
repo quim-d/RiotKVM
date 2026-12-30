@@ -20,11 +20,9 @@ pub enum Kind {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-#[allow(dead_code)]
 pub enum Size {
     Sm,
     Md,
-    Lg,
 }
 
 pub struct Btn<'a> {
@@ -69,10 +67,6 @@ impl<'a> Btn<'a> {
     pub fn small(self) -> Self {
         self.size(Size::Sm)
     }
-    #[allow(dead_code)]
-    pub fn large(self) -> Self {
-        self.size(Size::Lg)
-    }
     /// Teclas dibujadas dentro del botón (p. ej. «Soltar ⌃⇧F12»).
     pub fn keys(mut self, k: &'a [&'a str]) -> Self {
         self.keys = k;
@@ -92,7 +86,6 @@ impl<'a> Btn<'a> {
         let (h, pad, fsize, isize) = match self.size {
             Size::Sm => (26.0, 9.0, 12.0, 15.0),
             Size::Md => (32.0, 12.0, 13.0, 17.0),
-            Size::Lg => (38.0, 16.0, 14.0, 19.0),
         };
         let ghost = matches!(self.kind, Kind::Ghost(_));
         let font = if ghost && !k.hacker { FontId::new(fsize, egui::FontFamily::Proportional) } else { theme::bold(fsize) };
@@ -217,23 +210,15 @@ pub fn tip(resp: Response, title: &str, body: &str, keys: &[&str], note: &str) -
     })
 }
 
-/// Etiqueta de aviso: relleno amarillo (ámbar en hacker) con texto oscuro.
-pub fn warn_badge(ui: &mut Ui, text: &str) {
-    let k = tk();
-    let g = ui.painter().layout_no_wrap(text.to_string(), theme::bold(11.0), k.on_warn_fill);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(g.size().x + 14.0, 20.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(k.rs), k.warn_fill);
-    ui.painter().galley(Pos2::new(rect.min.x + 7.0, rect.center().y - g.size().y / 2.0), g, k.on_warn_fill);
-}
-
-/// Etiqueta de aviso con explicación al pasar el ratón.
-pub fn warn_badge_tip(ui: &mut Ui, text: &str, tip: &str) {
+/// Etiqueta de aviso: relleno amarillo (ámbar en hacker) con texto oscuro. La respuesta, para añadirle una
+/// explicación (`.on_hover_text`).
+pub fn warn_badge(ui: &mut Ui, text: &str) -> Response {
     let k = tk();
     let g = ui.painter().layout_no_wrap(text.to_string(), theme::bold(11.0), k.on_warn_fill);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 14.0, 20.0), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::same(k.rs), k.warn_fill);
     ui.painter().galley(Pos2::new(rect.min.x + 7.0, rect.center().y - g.size().y / 2.0), g, k.on_warn_fill);
-    resp.on_hover_text(tip);
+    resp
 }
 
 /// Título de sección del cajón: pequeño, gris, en mayúsculas.
@@ -368,7 +353,6 @@ pub fn nav(ui: &mut Ui, items: &[(Icon, &str)], selected: usize, width: f32) -> 
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
 pub enum Mark {
-    None,
     Icon(Icon),
     Os(riotkvm_core::session::TargetOs),
 }
@@ -400,8 +384,8 @@ pub fn seg_compact(ui: &mut Ui, items: &[Seg], selected: Option<usize>) -> (Opti
                     let on = Some(n) == selected;
                     let g = (!it.label.is_empty()).then(|| ui.painter().layout_no_wrap(theme::case(&it.label), if on { theme::bold(11.5) } else { theme::regular(11.5) }, Color32::PLACEHOLDER));
                     let sg = it.sub.as_ref().map(|s| ui.painter().layout_no_wrap(s.clone(), theme::regular(10.5), Color32::PLACEHOLDER));
-                    let mw = if matches!(it.mark, Mark::None) { 0.0 } else { 15.0 };
-                    let gap = if mw > 0.0 && g.is_some() { 5.0 } else { 0.0 };
+                    let mw = 15.0;
+                    let gap = if g.is_some() { 5.0 } else { 0.0 };
                     let content = mw + gap + g.as_ref().map(|g| g.size().x).unwrap_or(0.0) + sg.as_ref().map(|s| s.size().x + 3.0).unwrap_or(0.0);
                     let w = (content + 16.0).max(30.0);
                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h - 2.0), Sense::click());
@@ -413,7 +397,6 @@ pub fn seg_compact(ui: &mut Ui, items: &[Seg], selected: Option<usize>) -> (Opti
                     let mut x = rect.center().x - content / 2.0;
                     let mrect = Rect::from_min_size(Pos2::new(x, rect.center().y - 7.5), Vec2::splat(15.0));
                     match it.mark {
-                        Mark::None => {}
                         Mark::Icon(i) => icons::paint(ui, i, mrect, fg),
                         Mark::Os(os) => icons::paint_os(ui, os, mrect, fg, if bg == Color32::TRANSPARENT { k.surface } else { theme::over(k.surface, bg) }),
                     }

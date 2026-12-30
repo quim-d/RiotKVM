@@ -126,9 +126,6 @@ macro_rules! tf {
 static TEXTS: &[(&str, [&str; 3])] = &[
     // ---- ventana principal y barra superior
     ("app.title", ["RiotKVM - KVM de butxaca", "RiotKVM - KVM de bolsillo", "RiotKVM - pocket KVM"]),
-    ("top.release", ["[ Allibera ]", "[ Liberar ]", "[ Release ]"]),
-    ("top.capture", ["[ Captura ]", "[ Capturar ]", "[ Capture ]"]),
-    ("top.mouse", ["ratolí", "ratón", "mouse"]),
     ("top.settings", ["Configuració", "Ajustes", "Settings"]),
     ("top.tools", ["Dongle", "Dongle", "Dongle"]),
     ("top.tools_tip", ["Nom, firmware i microSD del dongle.", "Nombre, firmware y microSD del dongle.", "The dongle's name, firmware and microSD."]),
@@ -149,13 +146,8 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("vid.none_err", ["Sense vídeo: {0}\nSi diu «recursos», un altre programa usa la capturadora. Es reintenta cada 2 s.", "Sin vídeo: {0}\nSi dice «recursos», otro programa usa la capturadora. Reintento cada 2 s.", "No video: {0}\nIf it says «recursos», another program uses the capture card. Retrying every 2 s."]),
     ("vid.waiting", ["Esperant el vídeo...", "Esperando vídeo...", "Waiting for video..."]),
     // menú Enviar teclas
-    ("keys.menu", ["Envia tecles", "Enviar teclas", "Send keys"]),
     ("keys.system", ["Sistema", "Sistema", "System"]),
     ("keys.fn", ["Funcions / BIOS", "Funciones / BIOS", "Function keys / BIOS"]),
-    ("keys.custom", ["Combinació pròpia:", "Combinación propia:", "Custom combo:"]),
-    ("keys.custom_hint", ["ctrl+alt+del   o   alt+f4 enter", "ctrl+alt+del   o   alt+f4 enter", "ctrl+alt+del   or   alt+f4 enter"]),
-    ("keys.send", ["Envia", "Enviar", "Send"]),
-    ("keys.repeat", ["Repeteix la tecla:", "Repetir la tecla:", "Repeat the key:"]),
     ("keys.stop", ["Atura", "Parar", "Stop"]),
     ("keys.start_repeat", ["Repeteix", "Repetir", "Repeat"]),
     // nombres de teclas que cambian según el idioma (el resto se muestran tal cual)
@@ -169,10 +161,6 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     // menú Pegar
     ("paste.menu", ["Enganxa", "Pegar", "Paste"]),
     ("paste.clip", ["Enganxa el porta-retalls ({0})", "Pegar el portapapeles ({0})", "Paste clipboard ({0})"]),
-    ("paste.type", ["Escriu un text...", "Escribir texto...", "Type text..."]),
-    ("paste.by_layout", ["text (layout del servidor)", "texto (layout del servidor)", "text (server layout)"]),
-    ("paste.physical", ["tecles físiques", "teclas físicas", "physical keys"]),
-    ("paste.ms", ["ms per tecla", "ms por tecla", "ms per key"]),
     ("paste.confirm", ["confirma sempre (si no, només > {0} caràcters)", "confirmar siempre (si no, solo > {0} caracteres)", "always confirm (otherwise only > {0} characters)"]),
     // avisos de la barra de estado
     ("n.busy", ["ja hi ha una feina en curs (Esc la cancel·la)", "ya hay un trabajo en curso (Esc lo cancela)", "a job is already running (Esc cancels it)"]),
@@ -191,7 +179,6 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     // barras inferiores
     ("bar.kbd_full", ["teclat complet", "teclado total", "full keyboard"]),
     ("bar.kbd_limited", ["teclat limitat", "teclado limitado", "limited keyboard"]),
-    ("bar.captured", ["Capturat ({0}, ratolí {1}) · allibera amb {2}", "Capturado ({0}, ratón {1}) · suelta con {2}", "Captured ({0}, {1} mouse) · release with {2}"]),
     ("bar.bios", ["BIOS (sense ratolí)", "BIOS (ratón no disponible)", "BIOS (no mouse)"]),
     ("bar.stats", [
         "vídeo {0}x{1} · edat {2}→{3} ms · dec {4} ms · descartats {5}\nenviat: tecles {6} · clics {7} · mov {8} · err {9} · hook {10} (n'ha vist {11})",
@@ -199,7 +186,6 @@ static TEXTS: &[(&str, [&str; 3])] = &[
         "video {0}x{1} · age {2}→{3} ms · dec {4} ms · dropped {5}\nsent: keys {6} · clicks {7} · moves {8} · err {9} · hook {10} (saw {11})",
     ]),
     ("bar.ev_write", ["esdeveniment→write", "evento→write", "event→write"]),
-    ("bar.click_to_capture", ["clic per capturar", "clic para capturar", "click to capture"]),
     ("bar.cancel_esc", ["Cancel·la (Esc)", "Cancelar (Esc)", "Cancel (Esc)"]),
     // ventanas Escribir texto y Confirmar pegado
     ("pw.title", ["Enganxa", "Pegar", "Paste"]),
@@ -226,7 +212,6 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("os.x11_d", ["Sessió Xorg: Debian, Arch, XFCE, i3, Mint…", "Sesión Xorg: Debian, Arch, XFCE, i3, Mint…", "Xorg session: Debian, Arch, XFCE, i3, Mint…"]),
     ("os.wl_d", ["Sessió Wayland: Fedora, Ubuntu, GNOME, KDE…", "Sesión Wayland: Fedora, Ubuntu, GNOME, KDE…", "Wayland session: Fedora, Ubuntu, GNOME, KDE…"]),
     ("s.os_title", ["Sistema del servidor", "Sistema del servidor", "Server OS"]),
-    ("s.os_hint", ["Si el clic no respon, canvia el sistema.", "Si el clic no responde, cambia el sistema.", "If clicks don't work, change the OS."]),
     ("s.advanced", ["Avançat", "Avanzado", "Advanced"]),
     ("s.clicks_via", ["Clics per:", "Clics por:", "Clicks via:"]),
     ("s.abs", ["absolut", "absoluto", "absolute"]),
@@ -236,7 +221,6 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("s.env_note", ["Fixat per RIOTKVM_ABS_BUTTONS.", "Fijado por RIOTKVM_ABS_BUTTONS.", "Set by RIOTKVM_ABS_BUTTONS."]),
     ("s.manual", ["manual", "manual", "manual"]),
     ("s.auto", ["Automàtica", "Automática", "Auto"]),
-    ("s.auto_tip", ["Un color per a cada estat del dongle.", "Un color para cada estado del dongle.", "One colour for each dongle state."]),
     ("s.color", ["Color fix", "Color fijo", "Fixed colour"]),
     ("s.off", ["Apagada", "Apagada", "Off"]),
     ("s.auto_d", ["Canvia segons el mode i la connexió.", "Cambia según el modo y la conexión.", "Changes with the mode and connection."]),
@@ -381,16 +365,11 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("tl.unmounting", ["desmuntant {0}", "desmontando {0}", "unmounting {0}"]),
     ("tl.asking", ["demanant permís per escriure al disc", "pidiendo permiso para escribir el disco", "asking for permission to write the disk"]),
     ("tl.ventoy_done", ["Ventoy {0} a punt a {1} ({2}).", "Ventoy {0} listo en {1} ({2}).", "Ventoy {0} ready on {1} ({2})."]),
-    ("sh.menu", ["Agent", "Agente", "Agent"]),
-    ("sh.turn_agent", ["Mana l'agent: {0}", "Manda el agente: {0}", "Agent in control: {0}"]),
-    ("sh.turn_you", ["Tens el control: l'agent està en pausa", "Tienes el control: el agente está en pausa", "You are in control: the agent is paused"]),
-    ("sh.turn_stopped", ["Agent aturat", "Agente parado", "Agent stopped"]),
     ("sh.stop", ["Atura l'agent", "Parar agente", "Stop agent"]),
     ("sh.stop_tip", ["Deixa anar les tecles i cancel·la el pendent ({0}).", "Suelta las teclas y cancela lo pendiente ({0}).", "Releases keys and cancels what's pending ({0})."]),
     ("sh.take", ["Pren el control", "Tomar control", "Take control"]),
     ("sh.give", ["Torna el control", "Devolver control", "Give control back"]),
     ("sh.give_tip", ["L'agent podrà tornar a teclejar i veure la pantalla.", "El agente podrá volver a teclear y ver la pantalla.", "The agent will be able to type and see the screen again."]),
-    ("sh.private", ["Mode privat (contrasenyes)", "Modo privado (contraseñas)", "Private mode (passwords)"]),
     ("sh.private_tip", ["L'agent no veu ni actua, i no s'apunta res.", "El agente no ve ni actúa, y no se apunta nada.", "The agent can't see or act, and nothing is logged."]),
     ("s.tab_agents", ["Agents", "Agentes", "Agents"]),
     ("sh.private_title", ["Privacitat", "Privacidad", "Privacy"]),
@@ -459,7 +438,6 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("tm.settings", ["Ajustos del terminal", "Ajustes del terminal", "Terminal settings"]),
     ("tm.settings_d", ["Què s'obre, permís, mida de lletra i MCP.", "Qué se abre, permiso, tamaño de letra y MCP.", "What opens, permission, font size and MCP."]),
     ("tm.profile", ["Què s'obre", "Qué se abre", "What opens"]),
-    ("tm.perm", ["Permís", "Permiso", "Permission"]),
     ("tm.font", ["Mida de la lletra", "Tamaño de letra", "Font size"]),
     ("tm.font_d", ["També amb ⌘+ / ⌘− / ⌘0 (Ctrl a Linux i Windows).", "También con ⌘+ / ⌘− / ⌘0 (Ctrl en Linux y Windows).", "Also ⌘+ / ⌘− / ⌘0 (Ctrl on Linux and Windows)."]),
     ("up.title", ["Versions", "Versiones", "Versions"]),
@@ -506,7 +484,6 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("tm.kbd_here", ["El teclat va al terminal", "El teclado va al terminal", "Keyboard goes to the terminal"]),
     ("tm.kbd_click", ["Clic aquí per escriure; clic al vídeo per al servidor", "Clic aquí para escribir; clic en el vídeo para el servidor", "Click here to type; click the video for the server"]),
     ("tip.settings", ["Ratolí, tema, teclat, llum, idioma i terminal.", "Ratón, tema, teclado, luz, idioma y terminal.", "Mouse, theme, keyboard, light, language and terminal."]),
-    ("tip.agent", ["Qui mana, què ha fet l'agent i el mode privat.", "Quién manda, qué ha hecho el agente y el modo privado.", "Who's in control, what the agent did, and private mode."]),
     ("tip.repeat", ["Prem la tecla cada interval, per entrar a la BIOS o al menú.", "Pulsa la tecla cada intervalo, para entrar en la BIOS o el menú.", "Presses the key on a timer, to reach the BIOS or boot menu."]),
     ("md.c_t", ["Full", "Full", "Full"]),
     ("md.c_d", ["Teclat, ratolí i microSD.", "Teclado, ratón y microSD.", "Keyboard, mouse and microSD."]),
@@ -521,7 +498,6 @@ static TEXTS: &[(&str, [&str; 3])] = &[
     ("md.lose_none", ["El dongle es reinicia: el servidor perd teclat, ratolí i microSD uns segons.", "El dongle se reinicia: el servidor pierde teclado, ratón y microSD unos segundos.", "The dongle restarts: the server loses keyboard, mouse and microSD for a few seconds."]),
     ("md.do", ["Canvia a {0}", "Cambiar a {0}", "Switch to {0}"]),
     ("md.sent", ["canviant a {0}: el dongle es reinicia", "cambiando a {0}: el dongle se reinicia", "switching to {0}: the dongle restarts"]),
-    ("top.mode", ["Mode {0}", "Modo {0}", "{0} mode"]),
     ("top.mode_none", ["Sense dongle", "Sin dongle", "No dongle"]),
     ("m.auto", ["Auto", "Auto", "Auto"]),
     ("m.auto_t", ["Ratolí automàtic", "Ratón automático", "Automatic mouse"]),
@@ -638,12 +614,58 @@ mod tests {
         }
     }
 
+    /// Todo el código de la GUI salvo esta tabla (`every_source_is_listed` comprueba que no falta ninguno).
+    const SOURCES: &[(&str, &str)] = &[
+        ("app.rs", include_str!("app.rs")),
+        ("app/drawer.rs", include_str!("app/drawer.rs")),
+        ("app/input.rs", include_str!("app/input.rs")),
+        ("app/prefs.rs", include_str!("app/prefs.rs")),
+        ("app/statusbar.rs", include_str!("app/statusbar.rs")),
+        ("app/topbar.rs", include_str!("app/topbar.rs")),
+        ("app/video_view.rs", include_str!("app/video_view.rs")),
+        ("clip.rs", include_str!("clip.rs")),
+        ("dlog.rs", include_str!("dlog.rs")),
+        ("dongles.rs", include_str!("dongles.rs")),
+        ("hook.rs", include_str!("hook.rs")),
+        ("icons.rs", include_str!("icons.rs")),
+        ("kit.rs", include_str!("kit.rs")),
+        ("main.rs", include_str!("main.rs")),
+        ("mcpinst.rs", include_str!("mcpinst.rs")),
+        ("settings.rs", include_str!("settings.rs")),
+        ("share.rs", include_str!("share.rs")),
+        ("term.rs", include_str!("term.rs")),
+        ("termpanel.rs", include_str!("termpanel.rs")),
+        ("theme.rs", include_str!("theme.rs")),
+        ("tools.rs", include_str!("tools.rs")),
+        ("updates.rs", include_str!("updates.rs")),
+    ];
+
+    /// `SOURCES` recoge todos los `.rs` de `src/`: un módulo nuevo que no se añada dejaría sus claves sin comprobar.
+    #[test]
+    fn every_source_is_listed() {
+        fn walk(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, base, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        walk(&src, &src, &mut found);
+        for f in found.iter().filter(|f| *f != "i18n.rs") {
+            assert!(SOURCES.iter().any(|(n, _)| n == f), "falta src/{f} en i18n::tests::SOURCES");
+        }
+    }
+
     /// Toda clave usada con `t("...")` o `tf!("...")` en el código de la GUI existe en la tabla.
     #[test]
     fn every_used_key_exists() {
-        let sources = [include_str!("app.rs"), include_str!("settings.rs"), include_str!("tools.rs"), include_str!("clip.rs"), include_str!("hook.rs"), include_str!("main.rs"), include_str!("share.rs")];
         let mut n = 0;
-        for src in sources {
+        for (_, src) in SOURCES {
             for pat in ["t(\"", "tf!(\""] {
                 let mut from = 0;
                 while let Some(i) = src[from..].find(pat).map(|i| i + from) {
@@ -659,6 +681,14 @@ mod tests {
             }
         }
         assert!(n > 100, "solo {n} usos de t()/tf!: ¿ha cambiado la sintaxis?");
+    }
+
+    /// Y al revés: toda clave de la tabla sale en el código (como literal `"clave"`, que cubre también las que se
+    /// pasan por tablas o variables antes de llegar a `t()`/`t_or()`). Una clave que nadie usa es texto muerto.
+    #[test]
+    fn every_key_is_used() {
+        let unused: Vec<&str> = TEXTS.iter().map(|(k, _)| *k).filter(|k| !SOURCES.iter().any(|(_, src)| src.contains(&format!("\"{k}\"")))).collect();
+        assert!(unused.is_empty(), "claves sin usar en i18n::TEXTS: {unused:?}");
     }
 
     #[test]
